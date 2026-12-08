@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user preferences and assistant settings for Mira AI.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User's preferred display name."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["auto", "en", "hi", "bn", "hinglish", "es", "fr", "other"],
+          "description": "Preferred conversation and voice language."
+        },
+        "voiceEnabled": {
+          "type": "boolean",
+          "description": "Whether Mira AI automatically speaks responses using Text-to-Speech."
+        },
+        "memoryConsentGranted": {
+          "type": "boolean",
+          "description": "Whether user has granted permission to store approved memories."
+        },
+        "assistantTone": {
+          "type": "string",
+          "enum": ["balanced", "concise", "detailed", "creative"],
+          "description": "Preferred response style for Mira AI."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "preferredLanguage",
+        "voiceEnabled",
+        "memoryConsentGranted",
+        "assistantTone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "A chat session thread between the user and Mira AI.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Conversation title."
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Short preview of the latest message."
+        },
+        "languageHint": {
+          "type": "string",
+          "description": "Detected or selected language code."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Number of messages in the conversation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "lastMessagePreview",
+        "languageHint",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A single message within a Mira AI conversation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "model"],
+          "description": "Message author role."
+        },
+        "content": {
+          "type": "string",
+          "description": "Markdown text content of the message."
+        },
+        "attachmentType": {
+          "type": "string",
+          "enum": ["none", "image", "document"],
+          "description": "Optional attachment type."
+        },
+        "attachmentName": {
+          "type": "string",
+          "description": "Optional filename or label of attachment."
+        },
+        "toolsUsed": {
+          "type": "array",
+          "description": "List of modular AI tool names executed for this turn."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when message was persisted (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "role", "content", "createdAt"]
+    },
+    "UserMemory": {
+      "title": "UserMemory",
+      "description": "User-approved persistent preference or personal context remembered by Mira AI.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID."
+        },
+        "content": {
+          "type": "string",
+          "description": "Remembered fact or preference text."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["preference", "fact", "language", "goal", "work"],
+          "description": "Memory category."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["user_approved", "manual"],
+          "description": "How the memory was stored."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "content", "category", "source", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and assistant settings document."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "User's private Mira AI conversation threads."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a user's conversation thread."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/UserMemory" },
+      "description": "User-approved persistent memories."
+    }
+  }
+}

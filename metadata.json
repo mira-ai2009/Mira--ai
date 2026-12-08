@@ -1,0 +1,6 @@
+{
+  "name": "Mira AI",
+  "description": "MIRA AI is an intelligent, multilingual personal AI assistant featuring real-time Gemini streaming, voice interaction, multimodal image and document analysis, modular AI tools, and persistent cloud memory.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

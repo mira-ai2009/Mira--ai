@@ -1,0 +1,31 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Futuristic Dark Palette ("Deep Obsidian & Neural Cyan/Violet")
+val ObsidianBg = Color(0xFF070A14)
+val ObsidianSurface = Color(0xFF0E1426)
+val ObsidianSurfaceVariant = Color(0xFF151E38)
+val ObsidianOutline = Color(0xFF283558)
+val CyanGlow = Color(0xFF38BDF8)
+val CyanGlowContainer = Color(0xFF0D3A56)
+val VioletNeural = Color(0xFFA78BFA)
+val VioletContainer = Color(0xFF2E2258)
+val MintBio = Color(0xFF34D399)
+val StarlightText = Color(0xFFF1F5F9)
+val MutedSlateDark = Color(0xFF94A3B8)
+val ErrorRoseDark = Color(0xFFFB7185)
+
+// Futuristic Light Palette ("Frosted Daylight Pearl & Cobalt/Indigo")
+val PearlBg = Color(0xFFF3F6FC)
+val PearlSurface = Color(0xFFFFFFFF)
+val PearlSurfaceVariant = Color(0xFFE8EEF8)
+val PearlOutline = Color(0xFFCBD5E8)
+val CobaltCyan = Color(0xFF0284C7)
+val CobaltContainer = Color(0xFFD8F0FD)
+val IndigoNeural = Color(0xFF6D28D9)
+val IndigoContainer = Color(0xFFEDE9FE)
+val EmeraldBio = Color(0xFF059669)
+val DeepInk = Color(0xFF0F172A)
+val MutedSlateLight = Color(0xFF475569)
+val ErrorRoseLight = Color(0xFFE11D48)
