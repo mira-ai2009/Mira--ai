@@ -58,6 +58,33 @@ service cloud.firestore {
              data.source in ['user_approved', 'manual'];
     }
 
+    function isValidStudioMedia(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.mediaType in ['image', 'video'] &&
+             data.mode in ['text_to_image', 'image_to_image', 'image_edit', 'text_to_video', 'image_to_video', 'video_edit'] &&
+             data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 2000 &&
+             data.style is string && data.style.size() >= 1 && data.style.size() <= 64 &&
+             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 64 &&
+             data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 96 &&
+             data.durationSeconds is int && data.durationSeconds in [0, 5, 10, 15, 20, 25, 30] &&
+             data.resolution is string && data.resolution.size() >= 1 && data.resolution.size() <= 32 &&
+             data.estimatedCostNote is string && data.estimatedCostNote.size() <= 160 &&
+             (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300)) &&
+             (!('downloadUrl' in data) || (data.downloadUrl is string && data.downloadUrl.size() <= 1000)) &&
+             (!('localFileUri' in data) || (data.localFileUri is string && data.localFileUri.size() <= 400));
+    }
+
+    function isValidSocialApproval(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.mediaId is string && data.mediaId.size() >= 1 && data.mediaId.size() <= 128 &&
+             data.mediaType in ['image', 'video'] &&
+             data.platform in ['instagram', 'youtube', 'x_twitter', 'linkedin', 'tiktok', 'android_share'] &&
+             data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 2200 &&
+             data.userApproved == true &&
+             data.dispatchMethod in ['android_share_intent'] &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 1000));
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -146,6 +173,60 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['content', 'category', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(memoryId);
+      }
+
+      match /studioMedia/{mediaId} {
+        allow get: if isOwner(userId) && isValidId(mediaId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(mediaId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'mediaType', 'mode', 'prompt', 'style',
+                           'providerId', 'modelName', 'durationSeconds',
+                           'resolution', 'estimatedCostNote', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'mediaType', 'mode', 'prompt', 'style',
+                           'providerId', 'modelName', 'storagePath', 'downloadUrl',
+                           'localFileUri', 'durationSeconds', 'resolution',
+                           'estimatedCostNote', 'createdAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidStudioMedia(incoming());
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(mediaId);
+      }
+
+      match /socialApprovals/{approvalId} {
+        allow get: if isOwner(userId) && isValidId(approvalId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(approvalId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'mediaId', 'mediaType', 'platform',
+                           'caption', 'userApproved', 'dispatchMethod', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'mediaId', 'mediaType', 'platform',
+                           'caption', 'mediaUrl', 'userApproved', 'dispatchMethod', 'createdAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidSocialApproval(incoming());
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(approvalId);
+      }
+
+      match /studioUsage/{dateKey} {
+        allow get, list: if isOwner(userId);
+        allow write: if false;
       }
     }
   }

@@ -173,6 +173,142 @@
         }
       },
       "required": ["userId", "content", "category", "source", "createdAt", "updatedAt"]
+    },
+    "StudioMediaItem": {
+      "title": "StudioMediaItem",
+      "description": "Metadata for an AI-generated or edited image or video stored by Mira Media Studio.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID."
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["image", "video"],
+          "description": "Generated media format."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["text_to_image", "image_to_image", "image_edit", "text_to_video", "image_to_video", "video_edit"],
+          "description": "Studio generation or editing mode."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "User prompt used for generation or editing."
+        },
+        "style": {
+          "type": "string",
+          "description": "Selected visual style preset code."
+        },
+        "providerId": {
+          "type": "string",
+          "description": "Modular provider identifier."
+        },
+        "modelName": {
+          "type": "string",
+          "description": "Model identifier used to generate media."
+        },
+        "storagePath": {
+          "type": "string",
+          "description": "Optional Firebase Storage object path."
+        },
+        "downloadUrl": {
+          "type": "string",
+          "description": "Optional Firebase Storage or remote HTTPS media URL."
+        },
+        "localFileUri": {
+          "type": "string",
+          "description": "Optional local cached file URI for fast preview."
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Video duration in seconds (0 for images; 5, 10, 15, 20, 25, or 30 for video)."
+        },
+        "resolution": {
+          "type": "string",
+          "description": "Output resolution label (e.g. 1024x1024, 240p..1080p)."
+        },
+        "estimatedCostNote": {
+          "type": "string",
+          "description": "Cost/quota tier summary shown before generation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "mediaType",
+        "mode",
+        "prompt",
+        "style",
+        "providerId",
+        "modelName",
+        "durationSeconds",
+        "resolution",
+        "estimatedCostNote",
+        "createdAt"
+      ]
+    },
+    "SocialPublishApproval": {
+      "title": "SocialPublishApproval",
+      "description": "Audit record proving explicit user approval before dispatching generated media to social platforms.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID."
+        },
+        "mediaId": {
+          "type": "string",
+          "description": "Referenced studio media ID."
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["image", "video"],
+          "description": "Media format approved for publishing."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["instagram", "youtube", "x_twitter", "linkedin", "tiktok", "android_share"],
+          "description": "Target social platform chosen by the user."
+        },
+        "caption": {
+          "type": "string",
+          "description": "Reviewed and approved caption text."
+        },
+        "mediaUrl": {
+          "type": "string",
+          "description": "Optional remote HTTPS media URL."
+        },
+        "userApproved": {
+          "type": "boolean",
+          "description": "Must be true — confirms explicit pre-publish review."
+        },
+        "dispatchMethod": {
+          "type": "string",
+          "enum": ["android_share_intent"],
+          "description": "How the approved media was dispatched."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of approval (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "mediaId",
+        "mediaType",
+        "platform",
+        "caption",
+        "userApproved",
+        "dispatchMethod",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -191,6 +327,14 @@
     "/users/{userId}/memories/{memoryId}": {
       "schema": { "$ref": "#/entities/UserMemory" },
       "description": "User-approved persistent memories."
+    },
+    "/users/{userId}/studioMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/StudioMediaItem" },
+      "description": "AI Studio generated images and videos with Firebase Storage metadata."
+    },
+    "/users/{userId}/socialApprovals/{approvalId}": {
+      "schema": { "$ref": "#/entities/SocialPublishApproval" },
+      "description": "Explicit user-approved social media publishing audit logs."
     }
   }
 }

@@ -15,5 +15,12 @@
 .cxx
 local.properties
 .env
+.env.*
+!.env.example
+functions/.env
+functions/.env.*
+functions/node_modules/
+*.local
 debug.keystore
 *-debug.log
+

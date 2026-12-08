@@ -58,6 +58,26 @@ data class UserMemory(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class StudioMediaItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val mediaType: String = "image",
+    val mode: String = "text_to_image",
+    val prompt: String = "",
+    val style: String = "photorealistic",
+    val providerId: String = "firebase_ai_image",
+    val modelName: String = "gemini-nano-banana-2.1",
+    val storagePath: String? = null,
+    val downloadUrl: String? = null,
+    val localFileUri: String? = null,
+    val durationSeconds: Long = 0L,
+    val resolution: String = "1024x1024",
+    val estimatedCostNote: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
     DARK("Dark"),

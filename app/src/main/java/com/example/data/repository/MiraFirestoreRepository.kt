@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
+import com.example.data.model.StudioMediaItem
 import com.example.data.model.UserMemory
 import com.example.data.model.UserProfile
 import com.google.firebase.Firebase
@@ -383,6 +384,161 @@ class MiraFirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeStudioMedia(userId: String): Flow<List<StudioMediaItem>> = flow {
+        val path = "users/$userId/studioMedia"
+        db.collection("users").document(userId).collection("studioMedia")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    StudioMediaItem::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                logStreamErrorIfActive(error, OperationType.LIST, path, userId)
+                throw error
+            }
+            .collect { emit(it) }
+    }
+
+    suspend fun saveStudioMedia(
+        userId: String,
+        mediaId: String,
+        mediaType: String,
+        mode: String,
+        prompt: String,
+        style: String,
+        providerId: String,
+        modelName: String,
+        storagePath: String?,
+        downloadUrl: String?,
+        localFileUri: String?,
+        durationSeconds: Int,
+        resolution: String,
+        estimatedCostNote: String
+    ): Result<String> {
+        val safeId = mediaId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128).ifBlank { "media_item" }
+        val path = "users/$userId/studioMedia/$safeId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Authenticated user mismatch." }
+
+            val safeMediaType = if (mediaType == "video") "video" else "image"
+            val safeMode = mode.takeIf {
+                it in setOf(
+                    "text_to_image",
+                    "image_to_image",
+                    "image_edit",
+                    "text_to_video",
+                    "image_to_video",
+                    "video_edit"
+                )
+            } ?: if (safeMediaType == "video") "text_to_video" else "text_to_image"
+            val safePrompt = prompt.trim().ifBlank { "Studio generation" }.take(2000)
+            val safeStyle = style.trim().ifBlank { "photorealistic" }.take(64)
+            val safeProvider = providerId.trim().ifBlank { "unknown" }.take(64)
+            val safeModel = modelName.trim().ifBlank { "unknown" }.take(96)
+            val safeDuration = durationSeconds.takeIf { it in setOf(0, 5, 10, 15, 20, 25, 30) } ?: 0
+            val safeRes = resolution.trim().ifBlank { "1024x1024" }.take(32)
+            val safeCost = estimatedCostNote.trim().take(160)
+
+            val rawPayload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "mediaType" to safeMediaType,
+                "mode" to safeMode,
+                "prompt" to safePrompt,
+                "style" to safeStyle,
+                "providerId" to safeProvider,
+                "modelName" to safeModel,
+                "storagePath" to storagePath?.trim()?.take(300)?.takeIf { it.isNotEmpty() },
+                "downloadUrl" to downloadUrl?.trim()?.take(1000)?.takeIf { it.isNotEmpty() },
+                "localFileUri" to localFileUri?.trim()?.take(400)?.takeIf { it.isNotEmpty() },
+                "durationSeconds" to safeDuration.toLong(),
+                "resolution" to safeRes,
+                "estimatedCostNote" to safeCost,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            val cleanPayload = rawPayload.filterValues { it != null }
+            db.collection("users").document(uid)
+                .collection("studioMedia").document(safeId)
+                .set(cleanPayload)
+                .await()
+            Result.success(safeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStudioMedia(userId: String, mediaId: String): Result<Unit> {
+        val path = "users/$userId/studioMedia/$mediaId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Authenticated user mismatch." }
+            require(mediaId.isNotBlank()) { "Media ID cannot be blank" }
+            db.collection("users").document(uid)
+                .collection("studioMedia").document(mediaId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveSocialApproval(
+        userId: String,
+        mediaId: String,
+        mediaType: String,
+        platform: String,
+        caption: String,
+        mediaUrl: String?,
+        userApproved: Boolean
+    ): Result<String> {
+        require(userApproved) { "Explicit user approval is required before logging social share." }
+        val safeMediaId = mediaId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128).ifBlank { "media_item" }
+        var path = "users/$userId/socialApprovals"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Authenticated user mismatch." }
+            val safeMediaType = if (mediaType == "video") "video" else "image"
+            val safePlatform = platform.trim().lowercase().takeIf {
+                it in setOf("instagram", "youtube", "x_twitter", "linkedin", "tiktok", "android_share")
+            } ?: "android_share"
+            val safeCaption = caption.trim().ifBlank { "Created with MIRA AI" }.take(2200)
+
+            val docRef = db.collection("users").document(uid)
+                .collection("socialApprovals").document()
+            path = docRef.path
+
+            val rawPayload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "mediaId" to safeMediaId,
+                "mediaType" to safeMediaType,
+                "platform" to safePlatform,
+                "caption" to safeCaption,
+                "mediaUrl" to mediaUrl?.trim()?.take(1000)?.takeIf { it.startsWith("https://") },
+                "userApproved" to true,
+                "dispatchMethod" to "android_share_intent",
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            val cleanPayload = rawPayload.filterValues { it != null }
+            docRef.set(cleanPayload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }

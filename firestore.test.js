@@ -50,6 +50,9 @@ test("Unauthenticated user cannot read or write profiles, conversations, message
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("memories").get()
   );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("studioMedia").get()
+  );
 });
 
 test("User profile CRUD and cross-user isolation", async () => {
@@ -247,3 +250,154 @@ test("Memories CRUD, bounds validation, and cross-user isolation", async () => {
     aliceDb.collection("users").doc(ALICE_UID).collection("memories").doc("mem_1").delete()
   );
 });
+
+test("StudioMedia CRUD, bounds validation, immutability, and cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("studioMedia").doc("media_1").set({
+      userId: ALICE_UID,
+      mediaType: "image",
+      mode: "text_to_image",
+      prompt: "Futuristic neon Tokyo alleyway at dusk",
+      style: "cinematic",
+      providerId: "firebase_ai_image",
+      modelName: "gemini-nano-banana-2.1",
+      storagePath: "users/alice_uid_123/studio/media_1.png",
+      downloadUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/media_1.png",
+      durationSeconds: 0,
+      resolution: "1024x1024",
+      estimatedCostNote: "Blaze pay-as-you-go (~$0.039/image)",
+      createdAt: now,
+    })
+  );
+
+  // Valid video metadata succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("studioMedia").doc("media_2").set({
+      userId: ALICE_UID,
+      mediaType: "video",
+      mode: "text_to_video",
+      prompt: "A golden retriever running along a misty beach",
+      style: "photorealistic",
+      providerId: "backend_video_proxy",
+      modelName: "cloud-video-backend",
+      durationSeconds: 10,
+      resolution: "720p",
+      estimatedCostNote: "Configured via secure video backend",
+      createdAt: now,
+    })
+  );
+
+  // Invalid video duration fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("studioMedia").doc("media_bad").set({
+      userId: ALICE_UID,
+      mediaType: "video",
+      mode: "text_to_video",
+      prompt: "Invalid duration test",
+      style: "cinematic",
+      providerId: "backend_video_proxy",
+      modelName: "cloud-video-backend",
+      durationSeconds: 12,
+      resolution: "720p",
+      estimatedCostNote: "Test",
+      createdAt: now,
+    })
+  );
+
+  // Ghost field fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("studioMedia").doc("media_ghost").set({
+      id: "media_ghost",
+      userId: ALICE_UID,
+      mediaType: "image",
+      mode: "text_to_image",
+      prompt: "Ghost id test",
+      style: "cinematic",
+      providerId: "firebase_ai_image",
+      modelName: "gemini-nano-banana-2.1",
+      durationSeconds: 0,
+      resolution: "1024x1024",
+      estimatedCostNote: "Test",
+      createdAt: now,
+    })
+  );
+
+  // Update is disallowed (immutable media history items)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("studioMedia").doc("media_1").update({
+      prompt: "Modified prompt",
+    })
+  );
+
+  // Owner list & delete succeed; cross-user denied
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("studioMedia").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("studioMedia").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("studioMedia").doc("media_1").delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("studioMedia").doc("media_1").delete()
+  );
+});
+
+test("SocialApprovals enforce explicit userApproved==true, immutability, owner isolation, and studioUsage read-only client protection", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Publishing without userApproved == true must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("socialApprovals").doc("soc_bad").set({
+      userId: ALICE_UID,
+      mediaId: "media_1",
+      mediaType: "image",
+      platform: "instagram",
+      caption: "Sharing art",
+      userApproved: false,
+      dispatchMethod: "android_share_intent",
+      createdAt: now,
+    })
+  );
+
+  // Client cannot forge server usage counters
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("studioUsage").doc("2026-12-08").set({
+      userId: ALICE_UID,
+      totalRequests: 0,
+    })
+  );
+
+  // Explicit userApproved == true succeeds for owner
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("socialApprovals").doc("soc_ok").set({
+      userId: ALICE_UID,
+      mediaId: "media_1",
+      mediaType: "image",
+      platform: "instagram",
+      caption: "Created with MIRA AI #art",
+      userApproved: true,
+      dispatchMethod: "android_share_intent",
+      createdAt: now,
+    })
+  );
+
+  // Cross-user read & write denied
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("socialApprovals").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("socialApprovals").doc("soc_ok").delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("socialApprovals").doc("soc_ok").delete()
+  );
+});
+

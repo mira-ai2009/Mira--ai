@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
@@ -65,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +98,7 @@ import com.example.export.ConversationExporter
 import com.example.ui.MiraViewModel
 import com.example.ui.components.MiraOrb
 import com.example.ui.components.MiraOrbState
+import com.example.ui.studio.MediaStudioScreen
 import com.example.voice.VoiceAssistantManager
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.PersistentCacheSettings
@@ -185,6 +188,7 @@ fun MiraMainScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showQuotaDialog by remember { mutableStateOf(false) }
     var showExportMenu by remember { mutableStateOf(false) }
+    var showMediaStudio by rememberSaveable { mutableStateOf(false) }
     var activeSpokenText by remember { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -303,7 +307,7 @@ fun MiraMainScreen(
 
     BackHandler(
         enabled = drawerState.isOpen || showMemoryVault || showSettings || showQuotaDialog ||
-            isVoiceModeOpen || !signInPromptReason.isNullOrBlank()
+            isVoiceModeOpen || !signInPromptReason.isNullOrBlank() || showMediaStudio
     ) {
         when {
             !signInPromptReason.isNullOrBlank() -> viewModel.dismissSignInPrompt()
@@ -312,6 +316,7 @@ fun MiraMainScreen(
             showMemoryVault -> showMemoryVault = false
             showSettings -> showSettings = false
             drawerState.isOpen -> scope.launch { drawerState.close() }
+            showMediaStudio -> showMediaStudio = false
         }
     }
 
@@ -328,10 +333,16 @@ fun MiraMainScreen(
             themeMode = themeMode,
             onNewChat = {
                 viewModel.startNewChat()
+                showMediaStudio = false
+                if (closeOnAction) scope.launch { drawerState.close() }
+            },
+            onOpenStudio = {
+                showMediaStudio = true
                 if (closeOnAction) scope.launch { drawerState.close() }
             },
             onSelectConversation = { convId ->
                 viewModel.selectConversation(convId)
+                showMediaStudio = false
                 if (closeOnAction) scope.launch { drawerState.close() }
             },
             onDeleteConversation = { convId -> viewModel.deleteConversation(convId) },
@@ -461,6 +472,18 @@ fun MiraMainScreen(
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { showMediaStudio = true },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("topbar_media_studio_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = "Open AI Image & Video Studio",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 IconButton(
                                     onClick = { viewModel.startNewChat() },
                                     modifier = Modifier
@@ -840,7 +863,13 @@ fun MiraMainScreen(
             }
         }
 
-        if (isExpandedScreen) {
+        if (showMediaStudio) {
+            MediaStudioScreen(
+                currentUserId = currentUserId,
+                onBackToChat = { showMediaStudio = false },
+                onRequestSignIn = { reason -> viewModel.requestSignInPrompt(reason) }
+            )
+        } else if (isExpandedScreen) {
             PermanentNavigationDrawer(
                 drawerContent = {
                     PermanentDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surface) {
