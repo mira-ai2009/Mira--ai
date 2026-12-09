@@ -401,3 +401,186 @@ test("SocialApprovals enforce explicit userApproved==true, immutability, owner i
   );
 });
 
+test("SocialConnections prevent client spoofing and platformSecrets/oauthStates block all client access", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Client cannot forge OAuth connection status
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("socialConnections").doc("instagram").set({
+      userId: ALICE_UID,
+      platformId: "instagram",
+      status: "connected",
+      updatedAt: now,
+    })
+  );
+
+  // Server-only secrets and OAuth PKCE state are inaccessible from client SDK
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("platformSecrets").doc("instagram").get()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("platformSecrets").doc("instagram").set({
+      accessToken: "spoofed",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("oauthStates").doc("st_123").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("socialConnections").get()
+  );
+});
+
+test("ScheduledPosts enforce approval or explicit autoPublishOptIn, idempotencyKey immutability, and owner isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Scheduling directly without userApproved or autoPublishOptIn must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledPosts").doc("post_bad").set({
+      userId: ALICE_UID,
+      title: "AI Video Launch",
+      caption: "Check out our new AI update #ai",
+      platforms: ["youtube", "instagram"],
+      mediaType: "video",
+      mediaId: "vid_1",
+      scheduledForEpochMs: Date.now() + 3600000,
+      status: "scheduled",
+      userApproved: false,
+      autoPublishOptIn: false,
+      retryCount: 0,
+      idempotencyKey: "key_post_bad_1234",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Draft post before approval succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledPosts").doc("post_1").set({
+      userId: ALICE_UID,
+      title: "AI Video Draft",
+      caption: "Draft caption #ai",
+      platforms: ["youtube", "instagram"],
+      mediaType: "video",
+      mediaId: "vid_1",
+      scheduledForEpochMs: Date.now() + 3600000,
+      status: "awaiting_approval",
+      userApproved: false,
+      autoPublishOptIn: false,
+      retryCount: 0,
+      idempotencyKey: "key_post_1_123456",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Owner approves and transitions to scheduled
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledPosts").doc("post_1").update({
+      userApproved: true,
+      status: "scheduled",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Modifying idempotencyKey must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledPosts").doc("post_1").update({
+      idempotencyKey: "changed_key_12345",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cross-user denied
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("scheduledPosts").get()
+  );
+});
+
+test("AutomationCampaigns, AgentWorkflows, and AutomationLogs enforce schemas, anti-spam caps, and owner isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Anti-spam limit: maxPostsPerDay > 5 must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("automationCampaigns").doc("camp_spam").set({
+      userId: ALICE_UID,
+      name: "Too Frequent",
+      niche: "AI Tech",
+      language: "en",
+      scheduleType: "daily",
+      targetPlatforms: ["x"],
+      requireApproval: true,
+      autoPublishEnabled: false,
+      isActive: true,
+      maxPostsPerDay: 25,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("automationCampaigns").doc("camp_1").set({
+      userId: ALICE_UID,
+      name: "Daily AI Briefing",
+      niche: "Artificial Intelligence",
+      language: "bn",
+      scheduleType: "daily",
+      targetPlatforms: ["youtube", "instagram"],
+      requireApproval: true,
+      autoPublishEnabled: false,
+      isActive: true,
+      maxPostsPerDay: 2,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("agentWorkflows").doc("wf_1").set({
+      userId: ALICE_UID,
+      goalPrompt: "Create a 30s AI news reel in Bengali",
+      status: "running",
+      currentStepIndex: 2,
+      stepsJson: "[]",
+      language: "bn",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("automationLogs").doc("log_1").set({
+      userId: ALICE_UID,
+      agentName: "ResearchAgent",
+      action: "trend_scan",
+      summary: "Scanned AI tech trends cleanly.",
+      status: "success",
+      createdAt: now,
+    })
+  );
+
+  // Logs are immutable
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("automationLogs").doc("log_1").update({
+      status: "error",
+    })
+  );
+
+  // Cross-user isolation
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("automationCampaigns").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("agentWorkflows").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("automationLogs").get()
+  );
+});
+

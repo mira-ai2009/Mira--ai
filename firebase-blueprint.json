@@ -309,6 +309,109 @@
         "dispatchMethod",
         "createdAt"
       ]
+    },
+    "SocialConnection": {
+      "title": "SocialConnection",
+      "description": "Public profile metadata for a user's OAuth-connected social media account (OAuth tokens are stored server-side only in platformSecrets).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "platformId": { "type": "string" },
+        "status": { "type": "string", "enum": ["connected", "disconnected"] },
+        "accountId": { "type": "string" },
+        "accountName": { "type": "string" },
+        "handle": { "type": "string" },
+        "bio": { "type": "string" },
+        "followersCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "platformId", "status", "updatedAt"]
+    },
+    "ScheduledPost": {
+      "title": "ScheduledPost",
+      "description": "Multi-platform scheduled social post with draft/preview/approval state and idempotent retry tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "platforms": { "type": "array" },
+        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "mediaId": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "scheduledForEpochMs": { "type": "integer" },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "awaiting_approval", "scheduled", "published", "failed", "cancelled"]
+        },
+        "userApproved": { "type": "boolean" },
+        "autoPublishOptIn": { "type": "boolean" },
+        "retryCount": { "type": "integer" },
+        "idempotencyKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "title", "caption", "platforms", "mediaType", "mediaId",
+        "scheduledForEpochMs", "status", "userApproved", "autoPublishOptIn",
+        "retryCount", "idempotencyKey", "createdAt", "updatedAt"
+      ]
+    },
+    "AutomationCampaign": {
+      "title": "AutomationCampaign",
+      "description": "Recurring daily, weekly, or custom social automation schedule with explicit anti-spam and approval defaults.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "niche": { "type": "string" },
+        "language": { "type": "string", "enum": ["en", "hi", "bn", "hinglish", "auto"] },
+        "scheduleType": { "type": "string", "enum": ["daily", "weekly", "custom"] },
+        "targetPlatforms": { "type": "array" },
+        "requireApproval": { "type": "boolean" },
+        "autoPublishEnabled": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "maxPostsPerDay": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "name", "niche", "language", "scheduleType", "targetPlatforms",
+        "requireApproval", "autoPublishEnabled", "isActive", "maxPostsPerDay",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "AgentWorkflow": {
+      "title": "AgentWorkflow",
+      "description": "Multi-agent autonomous workflow execution record with editable and stoppable step graph.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "goalPrompt": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "running", "paused", "awaiting_approval", "completed", "stopped", "failed"]
+        },
+        "currentStepIndex": { "type": "integer" },
+        "stepsJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "goalPrompt", "status", "currentStepIndex", "stepsJson", "createdAt", "updatedAt"]
+    },
+    "AutomationLog": {
+      "title": "AutomationLog",
+      "description": "Immutable activity and error audit log for MIRA multi-agent actions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "agentName": { "type": "string" },
+        "action": { "type": "string" },
+        "summary": { "type": "string" },
+        "status": { "type": "string", "enum": ["info", "success", "warning", "error"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "agentName", "action", "summary", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -335,6 +438,26 @@
     "/users/{userId}/socialApprovals/{approvalId}": {
       "schema": { "$ref": "#/entities/SocialPublishApproval" },
       "description": "Explicit user-approved social media publishing audit logs."
+    },
+    "/users/{userId}/socialConnections/{platformId}": {
+      "schema": { "$ref": "#/entities/SocialConnection" },
+      "description": "Safe display metadata for connected social media accounts."
+    },
+    "/users/{userId}/scheduledPosts/{postId}": {
+      "schema": { "$ref": "#/entities/ScheduledPost" },
+      "description": "Multi-platform publishing queue and content calendar posts."
+    },
+    "/users/{userId}/automationCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/AutomationCampaign" },
+      "description": "Recurring daily/weekly/custom social media campaign rules."
+    },
+    "/users/{userId}/agentWorkflows/{workflowId}": {
+      "schema": { "$ref": "#/entities/AgentWorkflow" },
+      "description": "Multi-agent workflow automation runs and state."
+    },
+    "/users/{userId}/automationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AutomationLog" },
+      "description": "Activity and status logs produced by MIRA AI agents."
     }
   }
 }

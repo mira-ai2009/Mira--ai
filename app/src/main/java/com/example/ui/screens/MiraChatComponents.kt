@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
@@ -40,6 +41,8 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -470,6 +473,8 @@ fun MiraComposerBar(
     pendingAttachment: PendingAttachment?,
     onClearAttachment: () -> Unit,
     onPickImage: () -> Unit,
+    onPickVideo: () -> Unit,
+    onTakeCameraPhoto: () -> Unit,
     onPickDocument: () -> Unit,
     onVoiceModeClick: () -> Unit,
     onSendClick: () -> Unit,
@@ -479,6 +484,8 @@ fun MiraComposerBar(
     onStopSpeaking: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showAttachMenu by remember { mutableStateOf(false) }
+
     Surface(
         shape = RoundedCornerShape(26.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
@@ -599,29 +606,60 @@ fun MiraComposerBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = onPickImage,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("attach_image_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Image,
-                            contentDescription = "Attach image",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = onPickDocument,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("attach_document_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AttachFile,
-                            contentDescription = "Attach PDF, DOCX, or TXT document",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Box {
+                        IconButton(
+                            onClick = { showAttachMenu = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("attachment_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add attachment",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showAttachMenu,
+                            onDismissRequest = { showAttachMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Attach Photo") },
+                                onClick = {
+                                    showAttachMenu = false
+                                    onPickImage()
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                modifier = Modifier.testTag("menu_attach_photo")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Attach Video") },
+                                onClick = {
+                                    showAttachMenu = false
+                                    onPickVideo()
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
+                                modifier = Modifier.testTag("menu_attach_video")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Take Camera Photo") },
+                                onClick = {
+                                    showAttachMenu = false
+                                    onTakeCameraPhoto()
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                modifier = Modifier.testTag("menu_camera_photo")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Attach Document (PDF/TXT)") },
+                                onClick = {
+                                    showAttachMenu = false
+                                    onPickDocument()
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.AttachFile, contentDescription = null) },
+                                modifier = Modifier.testTag("menu_attach_document")
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onVoiceModeClick,

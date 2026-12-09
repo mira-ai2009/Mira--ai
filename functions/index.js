@@ -15,6 +15,8 @@ const {
   decodeOperationId,
   SlidingWindowRateLimiter,
 } = require("./validation");
+const { registerSocialAutomationRoutes } = require("./routes/socialRoutes");
+const { registerSocialAutomationRoutes } = require("./routes/socialRoutes");
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -183,6 +185,9 @@ app.get("/health", (_req, res) => {
       "image_to_video",
       "video_edit",
       "social_publish_approval",
+      "social_oauth",
+      "social_analytics",
+      "publishing_queue",
     ],
   });
 });
@@ -504,6 +509,20 @@ app.post(
     }
   }
 );
+
+registerSocialAutomationRoutes(app, {
+  db,
+  FieldValue,
+  requireVerifiedMiraClient,
+  requireAuthenticatedUser,
+});
+
+registerSocialAutomationRoutes(app, {
+  db,
+  FieldValue,
+  requireVerifiedMiraClient,
+  requireAuthenticatedUser,
+});
 
 exports.miraMediaApi = onRequest(
   {

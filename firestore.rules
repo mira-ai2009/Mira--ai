@@ -78,11 +78,65 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.mediaId is string && data.mediaId.size() >= 1 && data.mediaId.size() <= 128 &&
              data.mediaType in ['image', 'video'] &&
-             data.platform in ['instagram', 'youtube', 'x_twitter', 'linkedin', 'tiktok', 'android_share'] &&
+             data.platform in ['instagram', 'facebook', 'youtube', 'tiktok', 'linkedin', 'x', 'x_twitter', 'pinterest', 'android_share'] &&
              data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 2200 &&
              data.userApproved == true &&
              data.dispatchMethod in ['android_share_intent'] &&
              (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 1000));
+    }
+
+    function isValidScheduledPost(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 2200 &&
+             data.platforms is list && data.platforms.size() >= 1 && data.platforms.size() <= 8 &&
+             data.platforms[0] is string &&
+             data.mediaType in ['image', 'video'] &&
+             data.mediaId is string && data.mediaId.size() >= 1 && data.mediaId.size() <= 128 &&
+             data.scheduledForEpochMs is int && data.scheduledForEpochMs > 0 &&
+             data.status in ['draft', 'awaiting_approval', 'scheduled', 'published', 'failed', 'cancelled'] &&
+             data.userApproved is bool &&
+             data.autoPublishOptIn is bool &&
+             (data.userApproved == true || data.autoPublishOptIn == true || data.status in ['draft', 'awaiting_approval', 'failed', 'cancelled']) &&
+             data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 20 &&
+             data.idempotencyKey is string && data.idempotencyKey.size() >= 8 && data.idempotencyKey.size() <= 96 &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 1000)) &&
+             (!('localFileUri' in data) || (data.localFileUri is string && data.localFileUri.size() <= 400)) &&
+             (!('aspectRatio' in data) || data.aspectRatio in ['9:16', '16:9', '1:1']) &&
+             (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 500));
+    }
+
+    function isValidAutomationCampaign(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.niche is string && data.niche.size() >= 1 && data.niche.size() <= 160 &&
+             data.language in ['en', 'hi', 'bn', 'hinglish', 'auto'] &&
+             data.scheduleType in ['daily', 'weekly', 'custom'] &&
+             data.targetPlatforms is list && data.targetPlatforms.size() >= 1 && data.targetPlatforms.size() <= 8 &&
+             data.targetPlatforms[0] is string &&
+             data.requireApproval is bool &&
+             data.autoPublishEnabled is bool &&
+             data.isActive is bool &&
+             data.maxPostsPerDay is int && data.maxPostsPerDay >= 1 && data.maxPostsPerDay <= 5 &&
+             (!('customIntervalHours' in data) || (data.customIntervalHours is int && data.customIntervalHours >= 4 && data.customIntervalHours <= 720));
+    }
+
+    function isValidAgentWorkflow(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.goalPrompt is string && data.goalPrompt.size() >= 1 && data.goalPrompt.size() <= 1000 &&
+             data.status in ['pending', 'running', 'paused', 'awaiting_approval', 'completed', 'stopped', 'failed'] &&
+             data.currentStepIndex is int && data.currentStepIndex >= 0 && data.currentStepIndex <= 20 &&
+             data.stepsJson is string && data.stepsJson.size() >= 2 && data.stepsJson.size() <= 32000 &&
+             (!('language' in data) || data.language in ['en', 'hi', 'bn', 'hinglish', 'auto']) &&
+             (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 500));
+    }
+
+    function isValidAutomationLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.agentName is string && data.agentName.size() >= 1 && data.agentName.size() <= 64 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1000 &&
+             data.status in ['info', 'success', 'warning', 'error'];
     }
 
     match /users/{userId} {
@@ -227,6 +281,145 @@ service cloud.firestore {
       match /studioUsage/{dateKey} {
         allow get, list: if isOwner(userId);
         allow write: if false;
+      }
+
+      match /socialConnections/{platformId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if false;
+        allow delete: if isOwner(userId) && isValidId(platformId);
+      }
+
+      match /platformSecrets/{platformId} {
+        allow read, write: if false;
+      }
+
+      match /oauthStates/{stateId} {
+        allow read, write: if false;
+      }
+
+      match /scheduledPosts/{postId} {
+        allow get: if isOwner(userId) && isValidId(postId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(postId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'caption', 'platforms', 'mediaType', 'mediaId',
+                           'scheduledForEpochMs', 'status', 'userApproved', 'autoPublishOptIn',
+                           'retryCount', 'idempotencyKey', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'caption', 'platforms', 'mediaType', 'mediaId',
+                           'mediaUrl', 'localFileUri', 'aspectRatio', 'scheduledForEpochMs',
+                           'status', 'userApproved', 'autoPublishOptIn', 'retryCount',
+                           'idempotencyKey', 'lastError', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidScheduledPost(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(postId) &&
+                         isValidScheduledPost(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().idempotencyKey == existing().idempotencyKey &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'caption', 'platforms', 'mediaUrl', 'localFileUri', 'aspectRatio',
+                           'scheduledForEpochMs', 'status', 'userApproved', 'autoPublishOptIn',
+                           'retryCount', 'lastError', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(postId);
+      }
+
+      match /automationCampaigns/{campaignId} {
+        allow get: if isOwner(userId) && isValidId(campaignId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(campaignId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'niche', 'language', 'scheduleType',
+                           'targetPlatforms', 'requireApproval', 'autoPublishEnabled',
+                           'isActive', 'maxPostsPerDay', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'niche', 'language', 'scheduleType',
+                           'targetPlatforms', 'requireApproval', 'autoPublishEnabled',
+                           'isActive', 'maxPostsPerDay', 'customIntervalHours',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidAutomationCampaign(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(campaignId) &&
+                         isValidAutomationCampaign(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'niche', 'language', 'scheduleType', 'targetPlatforms',
+                           'requireApproval', 'autoPublishEnabled', 'isActive',
+                           'maxPostsPerDay', 'customIntervalHours', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(campaignId);
+      }
+
+      match /agentWorkflows/{workflowId} {
+        allow get: if isOwner(userId) && isValidId(workflowId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(workflowId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'goalPrompt', 'status', 'currentStepIndex',
+                           'stepsJson', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'goalPrompt', 'status', 'currentStepIndex',
+                           'stepsJson', 'language', 'lastError', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidAgentWorkflow(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(workflowId) &&
+                         isValidAgentWorkflow(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'goalPrompt', 'status', 'currentStepIndex', 'stepsJson',
+                           'language', 'lastError', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(workflowId);
+      }
+
+      match /automationLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'agentName', 'action', 'summary', 'status', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'agentName', 'action', 'summary', 'status', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidAutomationLog(incoming());
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(logId);
       }
     }
   }

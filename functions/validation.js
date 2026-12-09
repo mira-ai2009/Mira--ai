@@ -5,17 +5,34 @@ const VALID_RESOLUTIONS = new Set(["240p", "360p", "480p", "720p", "1080p"]);
 const VALID_ASPECT_RATIOS = new Set(["1:1", "16:9", "9:16", "4:3", "3:4"]);
 const VALID_SOCIAL_PLATFORMS = new Set([
   "instagram",
+  "facebook",
   "youtube",
-  "x_twitter",
-  "linkedin",
   "tiktok",
+  "linkedin",
+  "x",
+  "x_twitter",
+  "pinterest",
   "android_share",
+]);
+
+const VALID_POST_STATUSES = new Set([
+  "draft",
+  "awaiting_approval",
+  "scheduled",
+  "published",
+  "failed",
+  "cancelled",
 ]);
 
 const MAX_PROMPT_LENGTH = 2000;
 const MAX_CAPTION_LENGTH = 2200;
 const MAX_BASE64_IMAGE_CHARS = 8_000_000; // ~6 MB binary
 const MAX_BASE64_VIDEO_CHARS = 18_000_000; // ~13 MB binary
+
+function normalizePlatform(raw) {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return s === "x_twitter" ? "x" : s;
+}
 
 function isAllowedCorsOrigin(origin, projectId) {
   // Native Android OkHttp requests do not send a browser Origin header.
@@ -173,6 +190,95 @@ function validateSocialPublishRequest(body) {
   };
 }
 
+function validateScheduledEnqueueRequest(body) {
+  if (!body || typeof body !== "object") {
+    return { valid: false, error: "Request body must be a JSON object." };
+  }
+  const rawPlatforms = Array.isArray(body.platforms) ? body.platforms : [body.platform];
+  const platforms = [...new Set(rawPlatforms.map(normalizePlatform).filter(Boolean))];
+  if (platforms.length === 0 || platforms.some((p) => !VALID_SOCIAL_PLATFORMS.has(p))) {
+    return { valid: false, error: "At least one valid target platform is required." };
+  }
+  const caption = typeof body.caption === "string" ? body.caption.trim() : "";
+  if (caption.length === 0 || caption.length > MAX_CAPTION_LENGTH) {
+    return { valid: false, error: "Caption must be between 1 and 2200 characters." };
+  }
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 120) : "";
+  const mediaType = body.mediaType === "video" ? "video" : body.mediaType === "image" ? "image" : "";
+  if (!mediaType) {
+    return { valid: false, error: "mediaType must be 'image' or 'video'." };
+  }
+  const userApproved = body.userApproved === true;
+  const autoPublishOptIn = body.autoPublishOptIn === true;
+  const scheduledForEpochMs = Number(body.scheduledForEpochMs || Date.now());
+  if (!Number.isFinite(scheduledForEpochMs) || scheduledForEpochMs <= 0) {
+    return { valid: false, error: "scheduledForEpochMs must be a valid epoch timestamp." };
+  }
+  const requestedStatus = typeof body.status === "string" ? body.status.trim() : "awaiting_approval";
+  const status = VALID_POST_STATUSES.has(requestedStatus) ? requestedStatus : "awaiting_approval";
+
+  if ((status === "scheduled" || status === "published") && !userApproved && !autoPublishOptIn) {
+    return {
+      valid: false,
+      error: "Posts must have explicit userApproved=true (or explicit autoPublishOptIn=true) before scheduling or publishing.",
+    };
+  }
+
+  const idempotencyKey =
+    typeof body.idempotencyKey === "string" && /^[a-zA-Z0-9_-]{8,96}$/.test(body.idempotencyKey.trim())
+      ? body.idempotencyKey.trim()
+      : null;
+
+  const mediaUrl =
+    typeof body.mediaUrl === "string" && /^https:\/\/.{1,990}$/.test(body.mediaUrl.trim())
+      ? body.mediaUrl.trim()
+      : null;
+
+  return {
+    valid: true,
+    value: {
+      platforms,
+      title,
+      caption,
+      mediaType,
+      mediaId:
+        (typeof body.mediaId === "string" ? body.mediaId.trim() : "studio_item")
+          .replace(/[^a-zA-Z0-9_-]/g, "_")
+          .slice(0, 128) || "studio_item",
+      mediaUrl,
+      userApproved,
+      autoPublishOptIn,
+      scheduledForEpochMs: Math.round(scheduledForEpochMs),
+      status,
+      idempotencyKey,
+    },
+  };
+}
+
+function validateProfileUpdateRequest(body) {
+  if (!body || typeof body !== "object") {
+    return { valid: false, error: "Request body must be a JSON object." };
+  }
+  if (body.userApproved !== true) {
+    return {
+      valid: false,
+      error: "Mandatory user approval (userApproved=true) is required before updating profile settings.",
+    };
+  }
+  const platform = normalizePlatform(body.platform);
+  if (!VALID_SOCIAL_PLATFORMS.has(platform) || platform === "android_share") {
+    return { valid: false, error: "Valid OAuth platform ID is required." };
+  }
+  const bio = typeof body.bio === "string" ? body.bio.trim() : "";
+  if (bio.length === 0 || bio.length > 500) {
+    return { valid: false, error: "Profile bio must be between 1 and 500 characters." };
+  }
+  return {
+    valid: true,
+    value: { platform, bio, userApproved: true },
+  };
+}
+
 function encodeOperationId(operationName) {
   return Buffer.from(String(operationName), "utf8").toString("base64url");
 }
@@ -209,9 +315,12 @@ class SlidingWindowRateLimiter {
 
 module.exports = {
   isAllowedCorsOrigin,
+  normalizePlatform,
   validateImageRequest,
   validateVideoRequest,
   validateSocialPublishRequest,
+  validateScheduledEnqueueRequest,
+  validateProfileUpdateRequest,
   encodeOperationId,
   decodeOperationId,
   SlidingWindowRateLimiter,

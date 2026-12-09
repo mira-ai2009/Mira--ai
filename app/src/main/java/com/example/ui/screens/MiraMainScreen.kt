@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
+import com.example.ui.browser.MiraBrowserScreen
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -189,6 +191,9 @@ fun MiraMainScreen(
     var showQuotaDialog by remember { mutableStateOf(false) }
     var showExportMenu by remember { mutableStateOf(false) }
     var showMediaStudio by rememberSaveable { mutableStateOf(false) }
+    var showBrowserScreen by rememberSaveable { mutableStateOf(false) }
+    var showTopMenuHub by rememberSaveable { mutableStateOf(false) }
+    var selectedTopMenuItem by remember { mutableStateOf<TopMenuItem?>(null) }
     var activeSpokenText by remember { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -216,6 +221,35 @@ fun MiraMainScreen(
         onResult = { uri ->
             if (uri != null) {
                 viewModel.attachImage(uri)
+            }
+        }
+    )
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.attachDocument(uri, "video/mp4")
+            }
+        }
+    )
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview(),
+        onResult = { bitmap ->
+            if (bitmap != null) {
+                scope.launch {
+                    val file = java.io.File(context.cacheDir, "camera_${System.currentTimeMillis()}.jpg")
+                    file.outputStream().use { out ->
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+                    }
+                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
+                    viewModel.attachImage(uri)
+                }
             }
         }
     )
@@ -307,7 +341,8 @@ fun MiraMainScreen(
 
     BackHandler(
         enabled = drawerState.isOpen || showMemoryVault || showSettings || showQuotaDialog ||
-            isVoiceModeOpen || !signInPromptReason.isNullOrBlank() || showMediaStudio
+            isVoiceModeOpen || !signInPromptReason.isNullOrBlank() || showMediaStudio ||
+            showBrowserScreen || showTopMenuHub || selectedTopMenuItem != null
     ) {
         when {
             !signInPromptReason.isNullOrBlank() -> viewModel.dismissSignInPrompt()
@@ -315,6 +350,9 @@ fun MiraMainScreen(
             showQuotaDialog -> showQuotaDialog = false
             showMemoryVault -> showMemoryVault = false
             showSettings -> showSettings = false
+            showTopMenuHub -> showTopMenuHub = false
+            selectedTopMenuItem != null -> selectedTopMenuItem = null
+            showBrowserScreen -> showBrowserScreen = false
             drawerState.isOpen -> scope.launch { drawerState.close() }
             showMediaStudio -> showMediaStudio = false
         }
@@ -472,6 +510,18 @@ fun MiraMainScreen(
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { showTopMenuHub = true },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("topbar_menu_hub_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Apps,
+                                        contentDescription = "MIRA Menu & Hub",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 IconButton(
                                     onClick = { showMediaStudio = true },
                                     modifier = Modifier
@@ -838,6 +888,14 @@ fun MiraMainScreen(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
+                            onPickVideo = {
+                                videoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            onTakeCameraPhoto = {
+                                cameraLauncher.launch(null)
+                            },
                             onPickDocument = {
                                 docPickerLauncher.launch(
                                     arrayOf(
@@ -863,7 +921,11 @@ fun MiraMainScreen(
             }
         }
 
-        if (showMediaStudio) {
+        if (showBrowserScreen) {
+            MiraBrowserScreen(
+                onBackToChat = { showBrowserScreen = false }
+            )
+        } else if (showMediaStudio) {
             MediaStudioScreen(
                 currentUserId = currentUserId,
                 onBackToChat = { showMediaStudio = false },
@@ -889,6 +951,41 @@ fun MiraMainScreen(
                 content = mainWorkspace
             )
         }
+    }
+
+    if (showTopMenuHub) {
+        TopMenuHubDialog(
+            isAuthenticated = viewModel.isAuthenticated,
+            userName = displayName,
+            userEmail = userEmail,
+            userPhotoUrl = userPhotoUrl,
+            onSelectItem = { item ->
+                showTopMenuHub = false
+                when (item) {
+                    TopMenuItem.BROWSER -> showBrowserScreen = true
+                    TopMenuItem.ACCOUNT -> {
+                        if (viewModel.isAuthenticated) {
+                            showSettings = true
+                        } else {
+                            viewModel.requestSignInPrompt("Sign in with Google to sync account.")
+                        }
+                    }
+                    TopMenuItem.APP_SETTINGS -> showSettings = true
+                    else -> selectedTopMenuItem = item
+                }
+            },
+            onDismiss = { showTopMenuHub = false }
+        )
+    }
+
+    if (selectedTopMenuItem != null) {
+        SubFeatureDetailDialog(
+            item = selectedTopMenuItem!!,
+            isAuthenticated = viewModel.isAuthenticated,
+            userName = displayName,
+            userEmail = userEmail,
+            onDismiss = { selectedTopMenuItem = null }
+        )
     }
 
     if (showMemoryVault) {
