@@ -1,3 +1,4 @@
+
 name: Build MIRA AI APK
 
 on:
@@ -28,11 +29,14 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager "platforms;android-36" "platforms;android-36-ext1" "build-tools;36.0.0"
+      - name: Accept SDK Licenses
+        run: yes | sdkmanager --licenses
 
-      - name: Build APK
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Build Debug APK
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
