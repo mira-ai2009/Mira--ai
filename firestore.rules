@@ -283,6 +283,11 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      match /aiProviderLogs/{logId} {
+        allow get, list: if isOwner(userId);
+        allow write: if false;
+      }
+
       match /socialConnections/{platformId} {
         allow get, list: if isOwner(userId);
         allow create, update: if false;

@@ -156,7 +156,7 @@ fun MiraToolsScreen(
                         shape = CircleShape,
                         color = Color(0xFF0D1735),
                         border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.35f)),
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         IconButton(
                             onClick = onClose,
@@ -168,6 +168,47 @@ fun MiraToolsScreen(
                                 tint = Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
+                        }
+                    }
+                }
+
+                // Quick MIRA Workspace Launchers (AI Studio & Built-in Browser)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        onClick = onOpenMediaStudio,
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF101C3E),
+                        border = BorderStroke(1.dp, Color(0xFF7C4DFF).copy(alpha = 0.55f)),
+                        modifier = Modifier.weight(1f).testTag("tools_open_studio_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFFB388FF), modifier = Modifier.size(18.dp))
+                            Text("AI Studio", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                    Surface(
+                        onClick = onOpenBrowser,
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF101C3E),
+                        border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.55f)),
+                        modifier = Modifier.weight(1f).testTag("tools_open_browser_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Public, contentDescription = null, tint = Color(0xFF00E5FF), modifier = Modifier.size(18.dp))
+                            Text("Web Browser", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
                 }

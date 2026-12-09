@@ -1455,37 +1455,117 @@ fun VoiceInteractionDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                // 3D Fireball Orb (Listening state)
-                MiraOrb(
-                    orbState = when {
-                        isListening -> MiraOrbState.LISTENING
-                        isSpeaking -> MiraOrbState.SPEAKING
-                        isGenerating -> MiraOrbState.THINKING
-                        else -> MiraOrbState.IDLE
+                // 3D Fireball Orb (Clickable to start/stop voice listening)
+                Surface(
+                    onClick = {
+                        if (isSpeaking) onStopSpeaking() else onToggleListening()
                     },
-                    voiceLevel = voiceLevel,
+                    shape = CircleShape,
+                    color = Color.Transparent,
                     modifier = Modifier
-                        .size(210.dp)
+                        .size(220.dp)
                         .testTag("voice_orb_listening")
-                )
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        MiraOrb(
+                            orbState = when {
+                                isListening -> MiraOrbState.LISTENING
+                                isSpeaking -> MiraOrbState.SPEAKING
+                                isGenerating -> MiraOrbState.THINKING
+                                else -> MiraOrbState.IDLE
+                            },
+                            voiceLevel = voiceLevel,
+                            modifier = Modifier.size(210.dp)
+                        )
+                    }
+                }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 // Text: "Listening..."
                 Text(
                     text = when {
-                        isListening -> "Listening..."
+                        isListening -> "Listening ($languageLabel)..."
                         isGenerating -> "Thinking..."
                         isSpeaking -> "Speaking..."
-                        else -> "Tap to speak"
+                        else -> "Tap orb or Mic to speak"
                     },
                     fontFamily = SpaceGroteskFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
+                    fontSize = 21.sp,
                     color = Color.White
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = onToggleListening,
+                        shape = RoundedCornerShape(50),
+                        color = if (isListening) Color(0xFF00E5FF).copy(alpha = 0.24f) else Color(0xFF0E1A3D),
+                        border = BorderStroke(1.2.dp, Color(0xFF00E5FF)),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("voice_toggle_listen_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                contentDescription = if (isListening) "Stop listening" else "Start listening",
+                                tint = Color(0xFF00E5FF),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isListening) "Stop Mic" else "Start Listening",
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    if (isSpeaking) {
+                        Surface(
+                            onClick = onStopSpeaking,
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF28102A),
+                            border = BorderStroke(1.2.dp, Color(0xFFB388FF)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("voice_stop_tts_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Stop,
+                                    contentDescription = "Stop speaking",
+                                    tint = Color(0xFFB388FF),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Mute Voice",
+                                    fontFamily = SpaceGroteskFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 // Dynamic Neon Audio Equalizer Soundwave (Screen 3)
                 Row(

@@ -10,6 +10,7 @@ import com.example.data.model.MemoryCandidate
 import com.example.data.model.PendingAttachment
 import com.example.data.model.UserMemory
 import com.example.data.model.UserProfile
+import com.example.studio.BackendMediaConfig
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -26,25 +27,48 @@ import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.auth.auth
+import java.util.concurrent.TimeUnit
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
 private const val TAG = "MiraAiService"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val BASE_RETRY_BACKOFF_MS = 350L
+private const val MAX_ERROR_LOG_ITEMS = 40
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|502|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
@@ -55,18 +79,72 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "quota",
     "rate limit",
     "too many requests",
-    "deadline exceeded"
+    "deadline exceeded",
+    "timed out",
+    "timeout"
 )
 
 data class AiTurnResult(
     val text: String,
     val toolsUsed: List<String>,
-    val memorySuggestions: List<MemoryCandidate>
+    val memorySuggestions: List<MemoryCandidate>,
+    val providerUsed: String = "Gemini AI Logic",
+    val failoverOccurred: Boolean = false
 )
 
+private enum class FailureCategory {
+    APP_CHECK_INVALID,
+    RATE_LIMITED,
+    QUOTA_EXHAUSTED,
+    TRANSIENT,
+    NON_TRANSIENT
+}
+
 class MiraAiService(
-    private val toolEngine: MiraToolEngine
+    private val toolEngine: MiraToolEngine,
+    private val backendConfig: BackendMediaConfig? = null,
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
 ) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val _providerStatuses = MutableStateFlow(initialStatuses())
+    val providerStatuses: StateFlow<List<AiProviderStatus>> = _providerStatuses.asStateFlow()
+
+    private val _errorLogs = MutableStateFlow<List<AiErrorLogEntry>>(emptyList())
+    val errorLogs: StateFlow<List<AiErrorLogEntry>> = _errorLogs.asStateFlow()
+
+    private val _activeProviderLabel = MutableStateFlow("Gemini Primary")
+    val activeProviderLabel: StateFlow<String> = _activeProviderLabel.asStateFlow()
+
+    private fun initialStatuses(): List<AiProviderStatus> {
+        val hasBackend = backendConfig?.isConfigured() == true
+        return listOf(
+            AiProviderStatus(
+                id = "gemini_ai_logic",
+                displayName = "Gemini Primary (AI Logic)",
+                modelName = PRIMARY_MODEL,
+                state = AiProviderHealthState.HEALTHY
+            ),
+            AiProviderStatus(
+                id = "gemini_flash_lite",
+                displayName = "Gemini Backup (Flash Lite)",
+                modelName = FALLBACK_MODEL,
+                state = AiProviderHealthState.STANDBY
+            ),
+            AiProviderStatus(
+                id = "cloud_backend_router",
+                displayName = "Cloud Multi-Provider Router",
+                modelName = "Gemini / OpenAI / Claude / Groq / OpenRouter",
+                state = if (hasBackend) AiProviderHealthState.STANDBY else AiProviderHealthState.UNCONFIGURED,
+                isBackendManaged = true
+            )
+        )
+    }
+
     private val miraTools: List<Tool> by lazy {
         listOf(
             Tool.functionDeclarations(
@@ -131,37 +209,107 @@ class MiraAiService(
         tools = miraTools
     )
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+    private fun classifyFailure(e: Throwable): FailureCategory {
+        val msg = e.message.orEmpty().lowercase()
+        if ("app check" in msg || "appcheck" in msg) {
+            return FailureCategory.APP_CHECK_INVALID
         }
-        return false
+        if (e is QuotaExceededException || "quota" in msg || "resource_exhausted" in msg || "resource exhausted" in msg) {
+            return FailureCategory.QUOTA_EXHAUSTED
+        }
+        if ("429" in msg || "rate limit" in msg || "too many requests" in msg) {
+            return FailureCategory.RATE_LIMITED
+        }
+        if (e is RequestTimeoutException || e is TimeoutCancellationException) {
+            return FailureCategory.TRANSIENT
+        }
+        if (e is ServerException) {
+            if (NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)) {
+                return FailureCategory.NON_TRANSIENT
+            }
+            if (TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { it in msg }
+            ) {
+                return FailureCategory.TRANSIENT
+            }
+        }
+        return if (TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+            TRANSIENT_SERVER_ERROR_PHRASES.any { it in msg }
+        ) {
+            FailureCategory.TRANSIENT
+        } else {
+            FailureCategory.NON_TRANSIENT
+        }
     }
 
-    private suspend fun <T> runWithFallback(
-        systemInstructionText: String,
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        val primary = createModel(PRIMARY_MODEL, ThinkingLevel.LOW, systemInstructionText)
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) throw e
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+    private fun computeBackoffMs(attempt: Int): Long {
+        val exp = (BASE_RETRY_BACKOFF_MS * 2.0.pow(attempt.coerceAtLeast(0))).toLong()
+        val jitter = Random.nextLong(50L, 220L)
+        return min(exp + jitter, 3_500L)
+    }
+
+    private fun recordProviderSuccess(providerId: String, latencyMs: Long, label: String) {
+        val now = System.currentTimeMillis()
+        _activeProviderLabel.value = label
+        _providerStatuses.update { list ->
+            list.map { item ->
+                if (item.id == providerId) {
+                    item.copy(
+                        state = AiProviderHealthState.HEALTHY,
+                        requestsCount = item.requestsCount + 1,
+                        successCount = item.successCount + 1,
+                        lastLatencyMs = latencyMs,
+                        lastError = null,
+                        lastUpdatedMs = now
+                    )
+                } else item
+            }
         }
-        val fallback = createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, systemInstructionText)
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    private fun recordProviderFailure(
+        providerId: String,
+        category: FailureCategory,
+        latencyMs: Long,
+        message: String,
+        didFailover: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        val cleanMsg = message.take(220)
+        val nextState = when (category) {
+            FailureCategory.RATE_LIMITED -> AiProviderHealthState.RATE_LIMITED
+            FailureCategory.QUOTA_EXHAUSTED -> AiProviderHealthState.QUOTA_EXHAUSTED
+            FailureCategory.APP_CHECK_INVALID, FailureCategory.NON_TRANSIENT -> AiProviderHealthState.DEGRADED
+            FailureCategory.TRANSIENT -> AiProviderHealthState.DEGRADED
+        }
+        _providerStatuses.update { list ->
+            list.map { item ->
+                if (item.id == providerId) {
+                    item.copy(
+                        state = nextState,
+                        requestsCount = item.requestsCount + 1,
+                        failoverCount = item.failoverCount + if (didFailover) 1 else 0,
+                        lastLatencyMs = latencyMs,
+                        lastError = cleanMsg,
+                        lastUpdatedMs = now
+                    )
+                } else item
+            }
+        }
+        appendErrorLog(
+            AiErrorLogEntry(
+                timestampMs = now,
+                providerId = providerId,
+                errorCode = category.name,
+                message = cleanMsg
+            )
+        )
+    }
+
+    private fun appendErrorLog(entry: AiErrorLogEntry) {
+        _errorLogs.update { current ->
+            (listOf(entry) + current).take(MAX_ERROR_LOG_ITEMS)
+        }
     }
 
     suspend fun generateChatTurn(
@@ -170,6 +318,7 @@ class MiraAiService(
         attachment: PendingAttachment?,
         profile: UserProfile?,
         memories: List<UserMemory>,
+        failoverSettings: AiFailoverSettings = AiFailoverSettings(),
         onStreamingText: (String) -> Unit,
         onToolStatus: (String?) -> Unit
     ): AiTurnResult {
@@ -183,67 +332,370 @@ class MiraAiService(
                 isImage = it.isImage
             )
         }
-
         val userTurnContent = buildUserTurnContent(userPrompt, loadedAttachment)
 
-        return runWithFallback(systemInstruction) { model ->
-            val chat = model.startChat(history = chatHistory)
-            val accumulatedText = StringBuilder()
-            val usedTools = mutableListOf<String>()
-            val suggestedMemories = mutableListOf<MemoryCandidate>()
+        val attemptOrder = buildExecutionPlan(
+            preferredPrimary = failoverSettings.preferredPrimaryProvider,
+            autoFailover = failoverSettings.autoFailoverEnabled,
+            useCloudBackend = failoverSettings.useCloudBackendFailover &&
+                backendConfig?.isConfigured() == true &&
+                loadedAttachment == null
+        )
 
-            var pendingInput: Content = userTurnContent
-            var round = 0
+        val maxRetries = failoverSettings.maxRetriesPerProvider.coerceIn(0, 2)
+        val timeoutMs = failoverSettings.requestTimeoutMs.toLong().coerceIn(10_000L, 45_000L)
+        var lastException: Exception? = null
+        var firstFailedProvider: String? = null
 
-            while (round < 4) {
-                round++
-                val roundFunctionCalls = mutableListOf<FunctionCallPart>()
-
-                chat.sendMessageStream(pendingInput).collect { chunk ->
-                    val calls = chunk.functionCalls
-                    if (calls.isNotEmpty()) {
-                        roundFunctionCalls.addAll(calls)
-                    }
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        accumulatedText.append(delta)
-                        onStreamingText(accumulatedText.toString())
-                    }
-                }
-
-                if (roundFunctionCalls.isEmpty()) {
-                    break
-                }
-
-                val responseParts = mutableListOf<FunctionResponsePart>()
-                for (call in roundFunctionCalls) {
-                    onToolStatus(friendlyToolLabel(call.name))
-                    val (toolDisplayName, responseJsonObj, candidate) = executeToolCall(
-                        call = call,
-                        memoryConsentGranted = profile?.memoryConsentGranted ?: true
+        for ((idx, providerId) in attemptOrder.withIndex()) {
+            val hasNextProvider = idx < attemptOrder.lastIndex
+            if (providerId == "cloud_backend_router") {
+                val startedAt = System.currentTimeMillis()
+                try {
+                    onToolStatus("Routing via Cloud Multi-Provider Failover...")
+                    val backendRes = callCloudBackendFailover(
+                        prompt = userPrompt,
+                        historyMessages = historyMessages,
+                        systemInstruction = systemInstruction,
+                        skipInvalidAppCheckHeader = firstFailedProvider != null
                     )
-                    if (toolDisplayName !in usedTools) {
-                        usedTools.add(toolDisplayName)
+                    onToolStatus(null)
+                    if (backendRes.text.isNotBlank()) {
+                        onStreamingText(backendRes.text)
                     }
-                    if (candidate != null) {
-                        suggestedMemories.add(candidate)
+                    val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                    recordProviderSuccess("cloud_backend_router", latency, backendRes.providerUsed)
+                    if (firstFailedProvider != null) {
+                        appendErrorLog(
+                            AiErrorLogEntry(
+                                timestampMs = System.currentTimeMillis(),
+                                providerId = firstFailedProvider,
+                                errorCode = "FAILOVER_RECOVERED",
+                                message = "Recovered automatically using ${backendRes.providerUsed}.",
+                                recoveredByProviderId = "cloud_backend_router"
+                            )
+                        )
                     }
-                    responseParts.add(FunctionResponsePart(call.name, responseJsonObj))
-                }
-                onToolStatus(null)
-
-                pendingInput = content("user") {
-                    for (part in responseParts) {
-                        part(part)
-                    }
+                    return backendRes.copy(failoverOccurred = firstFailedProvider != null || backendRes.failoverOccurred)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    onToolStatus(null)
+                    val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                    val category = classifyFailure(e)
+                    recordProviderFailure(providerId, category, latency, e.message ?: "Cloud failover error", hasNextProvider)
+                    if (firstFailedProvider == null) firstFailedProvider = providerId
+                    lastException = e
+                    continue
                 }
             }
 
-            AiTurnResult(
-                text = accumulatedText.toString().trim(),
-                toolsUsed = usedTools,
-                memorySuggestions = suggestedMemories
+            val (modelName, thinkingLevel, label) = when (providerId) {
+                "gemini_flash_lite" -> Triple(FALLBACK_MODEL, ThinkingLevel.MINIMAL, "Gemini Flash Lite")
+                else -> Triple(PRIMARY_MODEL, ThinkingLevel.LOW, "Gemini Primary")
+            }
+
+            var retryAttempt = 0
+            while (retryAttempt <= maxRetries) {
+                val startedAt = System.currentTimeMillis()
+                try {
+                    val result = withTimeout(timeoutMs) {
+                        executeFirebaseModelTurn(
+                            model = createModel(modelName, thinkingLevel, systemInstruction),
+                            chatHistory = chatHistory,
+                            userTurnContent = userTurnContent,
+                            memoryConsentGranted = profile?.memoryConsentGranted ?: true,
+                            onStreamingText = onStreamingText,
+                            onToolStatus = onToolStatus
+                        )
+                    }
+                    val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                    recordProviderSuccess(providerId, latency, label)
+                    if (firstFailedProvider != null) {
+                        appendErrorLog(
+                            AiErrorLogEntry(
+                                timestampMs = System.currentTimeMillis(),
+                                providerId = firstFailedProvider,
+                                errorCode = "FAILOVER_RECOVERED",
+                                message = "Recovered automatically using $label.",
+                                recoveredByProviderId = providerId
+                            )
+                        )
+                    }
+                    return result.copy(
+                        providerUsed = label,
+                        failoverOccurred = firstFailedProvider != null
+                    )
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    currentCoroutineContext().ensureActive()
+                    val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                    recordProviderFailure(
+                        providerId,
+                        FailureCategory.TRANSIENT,
+                        latency,
+                        "Request timed out after ${timeoutMs}ms",
+                        didFailover = hasNextProvider && retryAttempt >= maxRetries
+                    )
+                    if (firstFailedProvider == null) firstFailedProvider = providerId
+                    lastException = e
+                    if (retryAttempt < maxRetries) {
+                        onToolStatus("Timeout — retrying $label...")
+                        delay(computeBackoffMs(retryAttempt))
+                        retryAttempt++
+                        continue
+                    }
+                    break
+                } catch (e: Exception) {
+                    val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                    val category = classifyFailure(e)
+                    recordProviderFailure(
+                        providerId,
+                        category,
+                        latency,
+                        e.localizedMessage ?: e.javaClass.simpleName,
+                        didFailover = hasNextProvider
+                    )
+                    if (firstFailedProvider == null) firstFailedProvider = providerId
+                    lastException = e
+
+                    if (category == FailureCategory.APP_CHECK_INVALID) {
+                        // Do not hammer Firebase AI Logic retries when App Check token is invalid;
+                        // proceed directly to authenticated Cloud Backend failover if available.
+                        break
+                    }
+                    if (category == FailureCategory.RATE_LIMITED || category == FailureCategory.QUOTA_EXHAUSTED) {
+                        // Never retry same provider on 429/quota exhaustion; switch to next independent provider immediately.
+                        break
+                    }
+                    if (category == FailureCategory.TRANSIENT && retryAttempt < maxRetries) {
+                        onToolStatus("Temporary issue — retrying $label...")
+                        delay(computeBackoffMs(retryAttempt))
+                        retryAttempt++
+                        continue
+                    }
+                    if (category == FailureCategory.NON_TRANSIENT) {
+                        break
+                    }
+                    break
+                } finally {
+                    onToolStatus(null)
+                }
+            }
+        }
+
+        val err = lastException ?: IllegalStateException("No AI provider succeeded.")
+        val cat = classifyFailure(err)
+        if (cat == FailureCategory.APP_CHECK_INVALID) {
+            throw IllegalStateException(
+                "Firebase App Check token is invalid for this standalone debug build. " +
+                    "To chat immediately: (1) Sign in with Google + deploy Cloud Functions (miraMediaApi) for verified backend failover, " +
+                    "or (2) register your Logcat App Check debug secret in Firebase Console -> App Check."
             )
+        }
+        throw err
+    }
+
+    private fun buildExecutionPlan(
+        preferredPrimary: String,
+        autoFailover: Boolean,
+        useCloudBackend: Boolean
+    ): List<String> {
+        val base = mutableListOf("gemini_ai_logic", "gemini_flash_lite")
+        if (useCloudBackend) {
+            base.add("cloud_backend_router")
+        }
+        val ordered = if (preferredPrimary in base) {
+            listOf(preferredPrimary) + base.filter { it != preferredPrimary }
+        } else {
+            base
+        }
+        return if (autoFailover) ordered else ordered.take(1)
+    }
+
+    private suspend fun executeFirebaseModelTurn(
+        model: GenerativeModel,
+        chatHistory: List<Content>,
+        userTurnContent: Content,
+        memoryConsentGranted: Boolean,
+        onStreamingText: (String) -> Unit,
+        onToolStatus: (String?) -> Unit
+    ): AiTurnResult {
+        val chat = model.startChat(history = chatHistory)
+        val accumulatedText = StringBuilder()
+        val usedTools = mutableListOf<String>()
+        val suggestedMemories = mutableListOf<MemoryCandidate>()
+
+        var pendingInput: Content = userTurnContent
+        var round = 0
+
+        while (round < 4) {
+            round++
+            val roundFunctionCalls = mutableListOf<FunctionCallPart>()
+
+            chat.sendMessageStream(pendingInput).collect { chunk ->
+                val calls = chunk.functionCalls
+                if (calls.isNotEmpty()) {
+                    roundFunctionCalls.addAll(calls)
+                }
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulatedText.append(delta)
+                    onStreamingText(accumulatedText.toString())
+                }
+            }
+
+            if (roundFunctionCalls.isEmpty()) {
+                break
+            }
+
+            val responseParts = mutableListOf<FunctionResponsePart>()
+            for (call in roundFunctionCalls) {
+                onToolStatus(friendlyToolLabel(call.name))
+                val (toolDisplayName, responseJsonObj, candidate) = executeToolCall(
+                    call = call,
+                    memoryConsentGranted = memoryConsentGranted
+                )
+                if (toolDisplayName !in usedTools) {
+                    usedTools.add(toolDisplayName)
+                }
+                if (candidate != null) {
+                    suggestedMemories.add(candidate)
+                }
+                responseParts.add(FunctionResponsePart(call.name, responseJsonObj))
+            }
+            onToolStatus(null)
+
+            pendingInput = content("user") {
+                for (part in responseParts) {
+                    part(part)
+                }
+            }
+        }
+
+        return AiTurnResult(
+            text = accumulatedText.toString().trim(),
+            toolsUsed = usedTools,
+            memorySuggestions = suggestedMemories
+        )
+    }
+
+    private suspend fun callCloudBackendFailover(
+        prompt: String,
+        historyMessages: List<ChatMessage>,
+        systemInstruction: String,
+        skipInvalidAppCheckHeader: Boolean
+    ): AiTurnResult {
+        val cfg = backendConfig ?: throw IllegalStateException("Cloud backend is not configured.")
+        val authHeaders = cfg.fetchAuthHeaders().toMutableMap()
+        if (skipInvalidAppCheckHeader && Firebase.auth.currentUser != null && authHeaders.containsKey("Authorization")) {
+            authHeaders.remove("X-Firebase-AppCheck")
+        }
+        if (authHeaders.isEmpty()) {
+            throw IllegalStateException("Sign in with Google or enable App Check to use Cloud Multi-Provider Failover.")
+        }
+
+        val payload = buildJsonObject {
+            put("prompt", prompt)
+            put("systemInstruction", systemInstruction)
+            put("history", buildJsonArray {
+                historyMessages.takeLast(16).forEach { msg ->
+                    add(buildJsonObject {
+                        put("role", if (msg.role == "model") "model" else "user")
+                        put("content", msg.content)
+                    })
+                }
+            })
+        }
+
+        return withContext(Dispatchers.IO) {
+            val builder = Request.Builder()
+                .url("${cfg.baseUrl}/v1/ai/chat")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            authHeaders.forEach { (k, v) -> builder.header(k, v) }
+
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.code == 404) {
+                    throw IllegalStateException("Cloud Backend miraMediaApi is not deployed yet (HTTP 404). See BACKEND_SETUP.md to deploy.")
+                }
+                if (!resp.isSuccessful) {
+                    val serverErr = runCatching {
+                        json.parseToJsonElement(raw).jsonObject["error"]?.jsonPrimitive?.contentOrNull
+                    }.getOrNull()
+                    throw IllegalStateException(serverErr ?: "Cloud AI failover HTTP ${resp.code}")
+                }
+
+                val obj = json.parseToJsonElement(raw).jsonObject
+                val text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                val providerName = obj["providerDisplayName"]?.jsonPrimitive?.contentOrNull ?: "Cloud Backend"
+                val modelName = obj["model"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val failoverOccurred = obj["failoverOccurred"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
+
+                AiTurnResult(
+                    text = text,
+                    toolsUsed = listOf("Cloud Failover: $providerName"),
+                    memorySuggestions = emptyList(),
+                    providerUsed = if (modelName.isNotBlank()) "$providerName ($modelName)" else providerName,
+                    failoverOccurred = failoverOccurred
+                )
+            }
+        }
+    }
+
+    suspend fun refreshBackendProviderStatus(): String? {
+        val cfg = backendConfig ?: return "BackendMediaConfig unavailable"
+        if (!cfg.isConfigured()) return "Firebase project_id is not configured"
+        val authHeaders = cfg.fetchAuthHeaders()
+        if (authHeaders.isEmpty()) return "Sign in with Google to query live backend provider status."
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val builder = Request.Builder().url("${cfg.baseUrl}/v1/ai/providers/status").get()
+                authHeaders.forEach { (k, v) -> builder.header(k, v) }
+                httpClient.newCall(builder.build()).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (resp.code == 404) {
+                        return@use "Cloud Backend not deployed yet (HTTP 404). Local AI Logic providers remain active."
+                    }
+                    if (!resp.isSuccessful) {
+                        return@use "Backend status HTTP ${resp.code}"
+                    }
+                    val obj = json.parseToJsonElement(raw).jsonObject
+                    val backendProviders: JsonArray = obj["providers"]?.jsonArray ?: JsonArray(emptyList())
+                    val mapped = backendProviders.mapNotNull { elem ->
+                        val p = elem.jsonObject
+                        val id = p["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                        val statusStr = p["status"]?.jsonPrimitive?.contentOrNull ?: "unconfigured"
+                        AiProviderStatus(
+                            id = "backend_$id",
+                            displayName = "${p["displayName"]?.jsonPrimitive?.contentOrNull ?: id} (Backend)",
+                            modelName = p["model"]?.jsonPrimitive?.contentOrNull ?: "",
+                            state = when (statusStr) {
+                                "healthy" -> AiProviderHealthState.HEALTHY
+                                "rate_limited" -> AiProviderHealthState.RATE_LIMITED
+                                "quota_exhausted" -> AiProviderHealthState.QUOTA_EXHAUSTED
+                                "degraded" -> AiProviderHealthState.DEGRADED
+                                else -> AiProviderHealthState.UNCONFIGURED
+                            },
+                            isBackendManaged = true,
+                            requestsCount = p["requests"]?.jsonPrimitive?.intOrNull ?: 0,
+                            successCount = p["successes"]?.jsonPrimitive?.intOrNull ?: 0,
+                            failoverCount = p["failoversOut"]?.jsonPrimitive?.intOrNull ?: 0,
+                            lastLatencyMs = p["lastLatencyMs"]?.jsonPrimitive?.longOrNull,
+                            lastError = p["lastError"]?.jsonPrimitive?.contentOrNull,
+                            lastUpdatedMs = p["lastUpdatedMs"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+                        )
+                    }
+                    _providerStatuses.update { current ->
+                        val localOnly = current.filterNot { it.id.startsWith("backend_") }
+                        localOnly + mapped
+                    }
+                    null
+                }
+            }.getOrElse { err ->
+                err.localizedMessage ?: "Unable to fetch backend provider status."
+            }
         }
     }
 
@@ -276,37 +728,37 @@ class MiraAiService(
                 val memContent = call.args["content"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
                 val category = call.args["category"]?.jsonPrimitive?.contentOrNull ?: "preference"
                 if (!memoryConsentGranted) {
-                    val json = JsonObject(
+                    val jsonObj = JsonObject(
                         mapOf(
                             "status" to JsonPrimitive("declined_by_user_setting"),
                             "message" to JsonPrimitive("User has disabled memory saving in settings.")
                         )
                     )
-                    Triple("Memory", json, null)
+                    Triple("Memory", jsonObj, null)
                 } else if (memContent.isNotEmpty()) {
                     val candidate = MemoryCandidate(
                         content = memContent.take(500),
                         category = category
                     )
-                    val json = JsonObject(
+                    val jsonObj = JsonObject(
                         mapOf(
                             "status" to JsonPrimitive("awaiting_user_approval"),
                             "proposedMemory" to JsonPrimitive(memContent)
                         )
                     )
-                    Triple("Memory", json, candidate)
+                    Triple("Memory", jsonObj, candidate)
                 } else {
-                    val json = JsonObject(
+                    val jsonObj = JsonObject(
                         mapOf("status" to JsonPrimitive("ignored_empty"))
                     )
-                    Triple("Memory", json, null)
+                    Triple("Memory", jsonObj, null)
                 }
             }
             else -> {
-                val json = JsonObject(
+                val jsonObj = JsonObject(
                     mapOf("error" to JsonPrimitive("Unknown tool: ${call.name}"))
                 )
-                Triple(call.name, json, null)
+                Triple(call.name, jsonObj, null)
             }
         }
     }
@@ -354,7 +806,6 @@ class MiraAiService(
     }
 
     private fun buildHistoryContent(messages: List<ChatMessage>): List<Content> {
-        // Keep recent 16 turns to preserve rich context while avoiding token bloat
         return messages.takeLast(16).map { msg ->
             val role = if (msg.role == "model") "model" else "user"
             content(role) {

@@ -313,6 +313,39 @@ class SlidingWindowRateLimiter {
   }
 }
 
+function validateAiChatRequest(body) {
+  if (!body || typeof body !== "object") {
+    return { valid: false, error: "Request body must be a JSON object." };
+  }
+  const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  if (prompt.length === 0 || prompt.length > 8000) {
+    return { valid: false, error: "prompt must be between 1 and 8000 characters." };
+  }
+  const rawHistory = Array.isArray(body.history) ? body.history : [];
+  const history = rawHistory
+    .slice(-30)
+    .filter((item) => item && typeof item === "object" && typeof item.content === "string" && item.content.trim().length > 0)
+    .map((item) => ({
+      role: item.role === "model" || item.role === "assistant" ? "model" : "user",
+      content: String(item.content).trim().slice(0, 8000),
+    }));
+
+  const systemInstruction =
+    typeof body.systemInstruction === "string" ? body.systemInstruction.trim().slice(0, 6000) : "";
+  const preferredProvider =
+    typeof body.preferredProvider === "string" ? body.preferredProvider.trim().toLowerCase().slice(0, 32) : null;
+
+  return {
+    valid: true,
+    value: {
+      prompt,
+      history,
+      systemInstruction,
+      preferredProvider,
+    },
+  };
+}
+
 module.exports = {
   isAllowedCorsOrigin,
   normalizePlatform,
@@ -321,6 +354,7 @@ module.exports = {
   validateSocialPublishRequest,
   validateScheduledEnqueueRequest,
   validateProfileUpdateRequest,
+  validateAiChatRequest,
   encodeOperationId,
   decodeOperationId,
   SlidingWindowRateLimiter,

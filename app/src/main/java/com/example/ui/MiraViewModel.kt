@@ -4,7 +4,11 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiErrorLogEntry
+import com.example.ai.AiFailoverSettings
+import com.example.ai.AiProviderStatus
 import com.example.ai.MiraAiService
+import com.example.ai.VoiceSettingsPrefs
 import com.example.ai.tools.MiraToolEngine
 import com.example.data.model.AssistantLanguage
 import com.example.data.model.ChatMessage
@@ -171,6 +175,26 @@ class MiraViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = ThemeMode.DARK
         )
+
+    val aiFailoverSettings: StateFlow<AiFailoverSettings> = localPrefs.aiFailoverSettingsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = AiFailoverSettings()
+        )
+
+    val voiceSettings: StateFlow<VoiceSettingsPrefs> = localPrefs.voiceSettingsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = VoiceSettingsPrefs()
+        )
+
+    val aiProviderStatuses: StateFlow<List<AiProviderStatus>> = aiService.providerStatuses
+    val aiErrorLogs: StateFlow<List<AiErrorLogEntry>> = aiService.errorLogs
+    val activeProviderLabel: StateFlow<String> = aiService.activeProviderLabel
+
+    private var lastAttemptedPrompt: String? = null
 
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
@@ -410,10 +434,12 @@ class MiraViewModel(
         val promptToSend = rawPrompt.ifEmpty {
             if (attachment?.isImage == true) "Analyze this image." else "Summarize and explain this document."
         }
+        lastAttemptedPrompt = promptToSend
 
         val historySnapshot = (messages.value as? UiState.Success)?.data.orEmpty()
         val profileSnapshot = userProfile.value
         val memorySnapshot = (memories.value as? UiState.Success)?.data.orEmpty()
+        val failoverSnapshot = aiFailoverSettings.value
 
         activeGenerationJob = viewModelScope.launch {
             val online = isOnline.value
@@ -578,6 +604,7 @@ class MiraViewModel(
                     attachment = attachment,
                     profile = profileSnapshot,
                     memories = memorySnapshot,
+                    failoverSettings = failoverSnapshot,
                     onStreamingText = { partial ->
                         _streamingText.value = partial
                     },
@@ -774,6 +801,33 @@ class MiraViewModel(
         viewModelScope.launch {
             localPrefs.setThemeMode(mode)
         }
+    }
+
+    fun updateAiFailoverSettings(settings: AiFailoverSettings) {
+        viewModelScope.launch {
+            localPrefs.saveAiFailoverSettings(settings)
+            _statusToast.value = "AI Failover preferences saved"
+        }
+    }
+
+    fun updateVoiceSettings(settings: VoiceSettingsPrefs) {
+        viewModelScope.launch {
+            localPrefs.saveVoiceSettings(settings)
+            _statusToast.value = "Voice settings saved"
+        }
+    }
+
+    fun refreshBackendProviderStatus() {
+        viewModelScope.launch {
+            val note = aiService.refreshBackendProviderStatus()
+            _statusToast.value = note ?: "AI provider health refreshed"
+        }
+    }
+
+    fun retryLastFailedPrompt() {
+        val retryText = lastAttemptedPrompt ?: return
+        _chatError.value = null
+        sendMessage(overrideText = retryText)
     }
 
     fun setVoiceModeOpen(open: Boolean) {

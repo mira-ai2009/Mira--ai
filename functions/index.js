@@ -11,12 +11,14 @@ const {
   validateImageRequest,
   validateVideoRequest,
   validateSocialPublishRequest,
+  validateProfileUpdateRequest,
+  validateAiChatRequest,
   encodeOperationId,
   decodeOperationId,
   SlidingWindowRateLimiter,
 } = require("./validation");
 const { registerSocialAutomationRoutes } = require("./routes/socialRoutes");
-const { registerSocialAutomationRoutes } = require("./routes/socialRoutes");
+const { MultiProviderAiRouter } = require("./ai/multiProviderRouter");
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -37,6 +39,24 @@ const ALLOWED_IMAGE_MODELS = new Set([
 ]);
 
 const rateLimiter = new SlidingWindowRateLimiter(15, 10 * 60 * 1000);
+const aiChatRateLimiter = new SlidingWindowRateLimiter(30, 10 * 60 * 1000);
+
+const aiRouter = new MultiProviderAiRouter({
+  getSecret(envKey) {
+    if (envKey === "GEMINI_API_KEY") {
+      try {
+        return geminiApiKey.value() || process.env.GEMINI_API_KEY || "";
+      } catch (_err) {
+        return process.env.GEMINI_API_KEY || "";
+      }
+    }
+    return process.env[envKey] || "";
+  },
+  getEnv(key) {
+    return process.env[key] || "";
+  },
+});
+
 const app = express();
 
 app.use(
@@ -188,9 +208,66 @@ app.get("/health", (_req, res) => {
       "social_oauth",
       "social_analytics",
       "publishing_queue",
+      "multi_provider_ai_failover",
     ],
   });
 });
+
+app.get(
+  "/v1/ai/providers/status",
+  requireVerifiedMiraClient,
+  async (_req, res) => {
+    return res.json(aiRouter.getStatusSnapshot());
+  }
+);
+
+app.post(
+  "/v1/ai/chat",
+  requireVerifiedMiraClient,
+  async (req, res) => {
+    const rate = aiChatRateLimiter.checkAndConsume(req.miraCaller.key);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        error: "AI chat backend rate limit reached (30 requests per 10 minutes). Wait briefly before retrying.",
+      });
+    }
+
+    const checked = validateAiChatRequest(req.body);
+    if (!checked.valid) {
+      return res.status(400).json({ error: checked.error });
+    }
+
+    try {
+      const result = await aiRouter.executeChatWithFailover(checked.value);
+
+      if (req.miraCaller.uid) {
+        const logId = `ai_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+        db.collection("users")
+          .doc(req.miraCaller.uid)
+          .collection("aiProviderLogs")
+          .doc(logId)
+          .set({
+            userId: req.miraCaller.uid,
+            providerId: result.providerId,
+            model: result.model,
+            latencyMs: result.latencyMs,
+            failoverOccurred: result.failoverOccurred,
+            attemptCount: result.attempts.length,
+            createdAt: FieldValue.serverTimestamp(),
+          })
+          .catch(() => {});
+      }
+
+      return res.json(result);
+    } catch (err) {
+      const status = Number.isInteger(err?.status) ? err.status : 502;
+      return res.status(status).json({
+        error: err?.message || "All configured AI providers failed.",
+        attempts: err?.attempts || [],
+      });
+    }
+  }
+);
 
 app.get(
   "/v1/usage/summary",
@@ -509,13 +586,6 @@ app.post(
     }
   }
 );
-
-registerSocialAutomationRoutes(app, {
-  db,
-  FieldValue,
-  requireVerifiedMiraClient,
-  requireAuthenticatedUser,
-});
 
 registerSocialAutomationRoutes(app, {
   db,

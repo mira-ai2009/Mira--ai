@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,21 +30,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Settings
-import com.example.ui.browser.MiraBrowserScreen
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -54,6 +55,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.PermanentDrawerSheet
 import androidx.compose.material3.PermanentNavigationDrawer
 import androidx.compose.material3.Scaffold
@@ -61,6 +64,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,8 +77,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -97,10 +103,13 @@ import com.example.data.preferences.SparkQuotaTracker
 import com.example.data.repository.MiraFirestoreRepository
 import com.example.data.storage.OptionalStorageSync
 import com.example.export.ConversationExporter
+import com.example.studio.BackendMediaConfig
 import com.example.ui.MiraViewModel
+import com.example.ui.browser.MiraBrowserScreen
 import com.example.ui.components.MiraOrb
 import com.example.ui.components.MiraOrbState
 import com.example.ui.studio.MediaStudioScreen
+import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.voice.VoiceAssistantManager
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.PersistentCacheSettings
@@ -108,6 +117,12 @@ import com.google.firebase.firestore.firestoreSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private enum class MiraWorkspaceTab {
+    HOME,
+    BROWSER,
+    TOOLS
+}
 
 @Composable
 fun MiraMainScreen(
@@ -140,7 +155,8 @@ fun MiraMainScreen(
                 }
                 val repo = MiraFirestoreRepository(db)
                 val toolEngine = MiraToolEngine(app)
-                val aiService = MiraAiService(toolEngine)
+                val backendConfig = BackendMediaConfig(app)
+                val aiService = MiraAiService(toolEngine, backendConfig)
                 val voiceManager = VoiceAssistantManager(app)
                 val quotaTracker = SparkQuotaTracker(app)
                 val storageSync = OptionalStorageSync(quotaTracker)
@@ -185,13 +201,18 @@ fun MiraMainScreen(
     val partialTranscript by viewModel.partialTranscript.collectAsStateWithLifecycle()
     val voiceLevel by viewModel.voiceLevel.collectAsStateWithLifecycle()
     val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
+    val aiProviderStatuses by viewModel.aiProviderStatuses.collectAsStateWithLifecycle()
+    val aiErrorLogs by viewModel.aiErrorLogs.collectAsStateWithLifecycle()
+    val activeProviderLabel by viewModel.activeProviderLabel.collectAsStateWithLifecycle()
+    val aiFailoverSettings by viewModel.aiFailoverSettings.collectAsStateWithLifecycle()
+    val voiceSettings by viewModel.voiceSettings.collectAsStateWithLifecycle()
 
     var showMemoryVault by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showQuotaDialog by remember { mutableStateOf(false) }
     var showExportMenu by remember { mutableStateOf(false) }
     var showMediaStudio by rememberSaveable { mutableStateOf(false) }
-    var showBrowserScreen by rememberSaveable { mutableStateOf(false) }
+    var activeTab by rememberSaveable { mutableStateOf(MiraWorkspaceTab.HOME) }
     var showTopMenuHub by rememberSaveable { mutableStateOf(false) }
     var selectedTopMenuItem by remember { mutableStateOf<TopMenuItem?>(null) }
     var activeSpokenText by remember { mutableStateOf<String?>(null) }
@@ -259,6 +280,16 @@ fun MiraMainScreen(
         onResult = { uri ->
             if (uri != null) {
                 val mime = context.contentResolver.getType(uri)
+                viewModel.attachDocument(uri, mime)
+            }
+        }
+    )
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                val mime = context.contentResolver.getType(uri) ?: "audio/mpeg"
                 viewModel.attachDocument(uri, mime)
             }
         }
@@ -342,7 +373,7 @@ fun MiraMainScreen(
     BackHandler(
         enabled = drawerState.isOpen || showMemoryVault || showSettings || showQuotaDialog ||
             isVoiceModeOpen || !signInPromptReason.isNullOrBlank() || showMediaStudio ||
-            showBrowserScreen || showTopMenuHub || selectedTopMenuItem != null
+            activeTab != MiraWorkspaceTab.HOME || showTopMenuHub || selectedTopMenuItem != null
     ) {
         when {
             !signInPromptReason.isNullOrBlank() -> viewModel.dismissSignInPrompt()
@@ -352,7 +383,7 @@ fun MiraMainScreen(
             showSettings -> showSettings = false
             showTopMenuHub -> showTopMenuHub = false
             selectedTopMenuItem != null -> selectedTopMenuItem = null
-            showBrowserScreen -> showBrowserScreen = false
+            activeTab != MiraWorkspaceTab.HOME -> activeTab = MiraWorkspaceTab.HOME
             drawerState.isOpen -> scope.launch { drawerState.close() }
             showMediaStudio -> showMediaStudio = false
         }
@@ -372,6 +403,7 @@ fun MiraMainScreen(
             onNewChat = {
                 viewModel.startNewChat()
                 showMediaStudio = false
+                activeTab = MiraWorkspaceTab.HOME
                 if (closeOnAction) scope.launch { drawerState.close() }
             },
             onOpenStudio = {
@@ -381,6 +413,7 @@ fun MiraMainScreen(
             onSelectConversation = { convId ->
                 viewModel.selectConversation(convId)
                 showMediaStudio = false
+                activeTab = MiraWorkspaceTab.HOME
                 if (closeOnAction) scope.launch { drawerState.close() }
             },
             onDeleteConversation = { convId -> viewModel.deleteConversation(convId) },
@@ -424,14 +457,14 @@ fun MiraMainScreen(
                 containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
                     Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .statusBarsPadding()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -456,53 +489,56 @@ fun MiraMainScreen(
                                     orbState = when {
                                         isGenerating -> MiraOrbState.THINKING
                                         isSpeaking -> MiraOrbState.SPEAKING
+                                        isListening -> MiraOrbState.LISTENING
                                         else -> MiraOrbState.IDLE
                                     },
                                     voiceLevel = voiceLevel,
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(30.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { showQuotaDialog = true }
+                                        .testTag("quota_status_button")
+                                ) {
                                     Text(
                                         text = activeTitle,
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = SpaceGroteskFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier
-                                            .clickable { showQuotaDialog = true }
-                                            .testTag("quota_status_button")
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .background(
+                                                    color = if (isOnline) Color(0xFF00E676) else MaterialTheme.colorScheme.error,
+                                                    shape = CircleShape
+                                                )
+                                        )
                                         Text(
-                                            text = if (isOnline) {
-                                                "Online • ${currentLanguage.displayName}"
-                                            } else {
-                                                "Offline • Local Tools"
-                                            },
+                                            text = if (isOnline) activeProviderLabel else "Offline",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = when {
-                                                quotaState.isAtLimit -> MaterialTheme.colorScheme.errorContainer
-                                                quotaState.isNearLimit -> MaterialTheme.colorScheme.tertiaryContainer
-                                                else -> MaterialTheme.colorScheme.surfaceVariant
-                                            }
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant
                                         ) {
                                             Text(
-                                                text = "Spark ${quotaState.requestsToday}/${quotaState.dailyLimit}",
+                                                text = "${quotaState.requestsToday}/${quotaState.dailyLimit}",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (quotaState.isAtLimit) {
-                                                    MaterialTheme.colorScheme.onErrorContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                             )
                                         }
                                     }
@@ -510,30 +546,6 @@ fun MiraMainScreen(
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { showTopMenuHub = true },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("topbar_menu_hub_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Apps,
-                                        contentDescription = "MIRA Menu & Hub",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { showMediaStudio = true },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("topbar_media_studio_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = "Open AI Image & Video Studio",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
                                 IconButton(
                                     onClick = { viewModel.startNewChat() },
                                     modifier = Modifier
@@ -547,21 +559,15 @@ fun MiraMainScreen(
                                 }
                                 Box {
                                     IconButton(
-                                        onClick = {
-                                            val hasMsgs = (messagesState as? UiState.Success)?.data?.isNotEmpty() == true
-                                            if (hasMsgs) {
-                                                showExportMenu = true
-                                            } else {
-                                                viewModel.showToast("Start a conversation before exporting.")
-                                            }
-                                        },
+                                        onClick = { showTopMenuHub = true },
                                         modifier = Modifier
                                             .size(48.dp)
-                                            .testTag("export_chat_button")
+                                            .testTag("topbar_menu_hub_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Download,
-                                            contentDescription = "Export chat"
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "Open MIRA menu",
+                                            tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                     DropdownMenu(
@@ -590,36 +596,44 @@ fun MiraMainScreen(
                                         )
                                     }
                                 }
-                                IconButton(
-                                    onClick = {
-                                        if (viewModel.isAuthenticated) {
-                                            showMemoryVault = true
-                                        } else {
-                                            viewModel.requestSignInPrompt("Sign in with Google to view and save private memories securely across devices.")
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("topbar_memory_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Psychology,
-                                        contentDescription = "Memory vault"
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { showSettings = true },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("topbar_settings_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Settings,
-                                        contentDescription = "Settings"
-                                    )
-                                }
                             }
                         }
+                    }
+                },
+                bottomBar = {
+                    NavigationBar(
+                        windowInsets = WindowInsets.navigationBars,
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        tonalElevation = 4.dp
+                    ) {
+                        NavigationBarItem(
+                            selected = activeTab == MiraWorkspaceTab.HOME && !showTopMenuHub,
+                            onClick = { activeTab = MiraWorkspaceTab.HOME },
+                            icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
+                            label = { Text("Home") },
+                            modifier = Modifier.testTag("nav_tab_home")
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == MiraWorkspaceTab.BROWSER,
+                            onClick = { activeTab = MiraWorkspaceTab.BROWSER },
+                            icon = { Icon(Icons.Rounded.Public, contentDescription = "Browser") },
+                            label = { Text("Browser") },
+                            modifier = Modifier.testTag("nav_tab_browser")
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == MiraWorkspaceTab.TOOLS,
+                            onClick = { activeTab = MiraWorkspaceTab.TOOLS },
+                            icon = { Icon(Icons.Rounded.Widgets, contentDescription = "Tools") },
+                            label = { Text("Tools") },
+                            modifier = Modifier.testTag("nav_tab_tools")
+                        )
+                        NavigationBarItem(
+                            selected = showTopMenuHub,
+                            onClick = { showTopMenuHub = true },
+                            icon = { Icon(Icons.Rounded.Apps, contentDescription = "More") },
+                            label = { Text("More") },
+                            modifier = Modifier.testTag("nav_tab_more")
+                        )
                     }
                 }
             ) { innerPadding ->
@@ -647,7 +661,6 @@ fun MiraMainScreen(
                         )
                         .padding(innerPadding)
                         .imePadding()
-                        .navigationBarsPadding()
                 ) {
                     Column(
                         modifier = Modifier
@@ -691,13 +704,17 @@ fun MiraMainScreen(
                                                 userName = displayName,
                                                 onQuickPromptClick = { prompt ->
                                                     viewModel.sendMessage(overrideText = prompt)
-                                                }
+                                                },
+                                                onOpenImageStudio = { showMediaStudio = true },
+                                                onOpenVideoStudio = { showMediaStudio = true },
+                                                onOpenBrowser = { activeTab = MiraWorkspaceTab.BROWSER },
+                                                onOpenTools = { activeTab = MiraWorkspaceTab.TOOLS }
                                             )
                                         }
                                     } else {
                                         LazyColumn(
                                             state = listState,
-                                            contentPadding = PaddingValues(vertical = 12.dp),
+                                            contentPadding = PaddingValues(vertical = 10.dp),
                                             modifier = Modifier.fillMaxSize()
                                         ) {
                                             items(state.data, key = { it.id }) { msg ->
@@ -742,7 +759,7 @@ fun MiraMainScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                                    .padding(horizontal = 14.dp, vertical = 3.dp)
                                     .clickable {
                                         viewModel.requestSignInPrompt("Sign in with Google to save this chat history and sync across devices.")
                                     }
@@ -774,7 +791,7 @@ fun MiraMainScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                                    .padding(horizontal = 14.dp, vertical = 3.dp)
                                     .clickable { showQuotaDialog = true }
                             ) {
                                 Row(
@@ -789,7 +806,7 @@ fun MiraMainScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Offline mode: Cached chats, Calculator, Date/Time & TXT/PDF export work. Tap for details.",
+                                        text = "Offline mode: Cached chats, Calculator, Date/Time & TXT/PDF export work.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.weight(1f)
@@ -804,7 +821,7 @@ fun MiraMainScreen(
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                                    .padding(horizontal = 14.dp, vertical = 3.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -844,7 +861,7 @@ fun MiraMainScreen(
                                 color = MaterialTheme.colorScheme.errorContainer,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                                    .padding(horizontal = 14.dp, vertical = 3.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -863,6 +880,18 @@ fun MiraMainScreen(
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    TextButton(
+                                        onClick = { viewModel.retryLastFailedPrompt() },
+                                        modifier = Modifier.testTag("error_retry_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Retry")
+                                    }
                                     IconButton(
                                         onClick = { viewModel.clearChatError() },
                                         modifier = Modifier.size(32.dp)
@@ -909,6 +938,19 @@ fun MiraMainScreen(
                                     )
                                 )
                             },
+                            onPickAudio = {
+                                audioPickerLauncher.launch(arrayOf("audio/*"))
+                            },
+                            onOpenStudio = { showMediaStudio = true },
+                            onOpenBrowser = { activeTab = MiraWorkspaceTab.BROWSER },
+                            onExportChat = {
+                                val hasMsgs = (messagesState as? UiState.Success)?.data?.isNotEmpty() == true
+                                if (hasMsgs) {
+                                    showExportMenu = true
+                                } else {
+                                    viewModel.showToast("Start a conversation before exporting.")
+                                }
+                            },
                             onVoiceModeClick = openVoiceMode,
                             onSendClick = { viewModel.sendMessage() },
                             onStopClick = { viewModel.stopGeneration() },
@@ -921,15 +963,28 @@ fun MiraMainScreen(
             }
         }
 
-        if (showBrowserScreen) {
-            MiraBrowserScreen(
-                onBackToChat = { showBrowserScreen = false }
-            )
-        } else if (showMediaStudio) {
+        if (showMediaStudio) {
             MediaStudioScreen(
                 currentUserId = currentUserId,
                 onBackToChat = { showMediaStudio = false },
                 onRequestSignIn = { reason -> viewModel.requestSignInPrompt(reason) }
+            )
+        } else if (activeTab == MiraWorkspaceTab.BROWSER) {
+            MiraBrowserScreen(
+                onBackToChat = { activeTab = MiraWorkspaceTab.HOME }
+            )
+        } else if (activeTab == MiraWorkspaceTab.TOOLS) {
+            MiraToolsScreen(
+                onClose = { activeTab = MiraWorkspaceTab.HOME },
+                onOpenMediaStudio = {
+                    activeTab = MiraWorkspaceTab.HOME
+                    showMediaStudio = true
+                },
+                onOpenBrowser = { activeTab = MiraWorkspaceTab.BROWSER },
+                onToolPrompt = { prompt ->
+                    activeTab = MiraWorkspaceTab.HOME
+                    viewModel.sendMessage(overrideText = prompt)
+                }
             )
         } else if (isExpandedScreen) {
             PermanentNavigationDrawer(
@@ -959,18 +1014,26 @@ fun MiraMainScreen(
             userName = displayName,
             userEmail = userEmail,
             userPhotoUrl = userPhotoUrl,
+            themeMode = themeMode,
+            onToggleTheme = {
+                val next = if (themeMode == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
+                viewModel.setThemeMode(next)
+            },
             onSelectItem = { item ->
                 showTopMenuHub = false
                 when (item) {
-                    TopMenuItem.BROWSER -> showBrowserScreen = true
+                    TopMenuItem.BROWSER -> activeTab = MiraWorkspaceTab.BROWSER
+                    TopMenuItem.CHAT_HISTORY -> {
+                        activeTab = MiraWorkspaceTab.HOME
+                        scope.launch { drawerState.open() }
+                    }
                     TopMenuItem.ACCOUNT -> {
                         if (viewModel.isAuthenticated) {
                             showSettings = true
                         } else {
-                            viewModel.requestSignInPrompt("Sign in with Google to sync account.")
+                            viewModel.requestSignInPrompt("Sign in with Google to sync account, history, and backend failover.")
                         }
                     }
-                    TopMenuItem.APP_SETTINGS -> showSettings = true
                     else -> selectedTopMenuItem = item
                 }
             },
@@ -984,6 +1047,37 @@ fun MiraMainScreen(
             isAuthenticated = viewModel.isAuthenticated,
             userName = displayName,
             userEmail = userEmail,
+            voiceSettings = voiceSettings,
+            failoverSettings = aiFailoverSettings,
+            providerStatuses = aiProviderStatuses,
+            errorLogs = aiErrorLogs,
+            onSaveVoiceSettings = viewModel::updateVoiceSettings,
+            onSaveFailoverSettings = viewModel::updateAiFailoverSettings,
+            onRefreshProviderStatus = viewModel::refreshBackendProviderStatus,
+            onOpenGeneralSettings = { showSettings = true },
+            onOpenTools = { activeTab = MiraWorkspaceTab.TOOLS },
+            onOpenBrowser = { activeTab = MiraWorkspaceTab.BROWSER },
+            onOpenMediaStudio = { showMediaStudio = true },
+            onRunPrompt = { prompt ->
+                activeTab = MiraWorkspaceTab.HOME
+                viewModel.sendMessage(overrideText = prompt)
+            },
+            onExportTxt = {
+                val hasMsgs = (messagesState as? UiState.Success)?.data?.isNotEmpty() == true
+                if (hasMsgs) {
+                    exportTxtLauncher.launch(ConversationExporter.buildExportFilename(activeTitle, "txt"))
+                } else {
+                    viewModel.showToast("Start a conversation before exporting.")
+                }
+            },
+            onExportPdf = {
+                val hasMsgs = (messagesState as? UiState.Success)?.data?.isNotEmpty() == true
+                if (hasMsgs) {
+                    exportPdfLauncher.launch(ConversationExporter.buildExportFilename(activeTitle, "pdf"))
+                } else {
+                    viewModel.showToast("Start a conversation before exporting.")
+                }
+            },
             onDismiss = { selectedTopMenuItem = null }
         )
     }
@@ -1035,7 +1129,7 @@ fun MiraMainScreen(
             isOnline = isOnline,
             quotaState = quotaState,
             onClearQuotaNote = { viewModel.clearCloudQuotaNote() },
-            onOpenSettings = { showSettings = true },
+            onOpenSettings = { selectedTopMenuItem = TopMenuItem.APP_SETTINGS },
             onDismiss = { showQuotaDialog = false }
         )
     }
