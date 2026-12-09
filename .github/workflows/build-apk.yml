@@ -1,4 +1,3 @@
-
 name: Build MIRA AI APK
 
 on:
@@ -29,7 +28,7 @@ jobs:
 
       - name: Install Android SDK
         run: |
-          sdkmanager --install "platforms;android-36.1"
+          sdkmanager --install "platforms;android-36" "platforms;android-36-ext1" "build-tools;36.0.0"
           yes | sdkmanager --licenses
 
       - name: Build APK
