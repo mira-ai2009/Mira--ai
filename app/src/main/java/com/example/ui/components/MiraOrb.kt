@@ -176,29 +176,74 @@ fun MiraOrb(
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.92f),
+                    Color.White.copy(alpha = 0.95f),
                     activeAccent.copy(alpha = 0.95f),
-                    secondary.copy(alpha = 0.85f),
-                    secondary.copy(alpha = 0.25f)
+                    secondary.copy(alpha = 0.88f),
+                    secondary.copy(alpha = 0.20f)
                 ),
-                center = Offset(center.x - coreRadius * 0.22f, center.y - coreRadius * 0.22f),
-                radius = coreRadius * 1.25f
+                center = Offset(center.x - coreRadius * 0.20f, center.y - coreRadius * 0.20f),
+                radius = coreRadius * 1.2f
             ),
             radius = coreRadius,
             center = center
         )
 
+        // Stylized glowing futuristic "M" logo in center
+        val mWidth = coreRadius * 0.85f
+        val mHeight = coreRadius * 0.85f
+        val left = center.x - mWidth / 2f
+        val right = center.x + mWidth / 2f
+        val top = center.y - mHeight / 2f
+        val bottom = center.y + mHeight / 2f
+        val midY = center.y + mHeight * 0.12f
+
+        val mPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(left, bottom)
+            lineTo(left + mWidth * 0.16f, top)
+            lineTo(center.x, midY)
+            lineTo(right - mWidth * 0.16f, top)
+            lineTo(right, bottom)
+        }
+
+        // Glow behind M
+        drawPath(
+            path = mPath,
+            color = Color.White.copy(alpha = 0.6f),
+            style = Stroke(
+                width = coreRadius * 0.32f,
+                cap = StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+        )
+
+        // Sharp neon M
+        drawPath(
+            path = mPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White,
+                    Color(0xFF00E5FF),
+                    Color(0xFF7C4DFF)
+                )
+            ),
+            style = Stroke(
+                width = coreRadius * 0.20f,
+                cap = StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+        )
+
         // Orbiting micro-nodes
         val nodeOrbit = minDim * 0.41f
-        for (i in 0 until 3) {
-            val angleRad = Math.toRadians((rotationSlow + i * 120.0))
+        for (i in 0 until 4) {
+            val angleRad = Math.toRadians((rotationSlow + i * 90.0))
             val nodeCenter = Offset(
                 x = center.x + (cos(angleRad) * nodeOrbit).toFloat(),
                 y = center.y + (sin(angleRad) * nodeOrbit).toFloat()
             )
             drawCircle(
                 color = if (i % 2 == 0) primary else tertiary,
-                radius = minDim * 0.022f,
+                radius = minDim * 0.024f,
                 center = nodeCenter
             )
         }

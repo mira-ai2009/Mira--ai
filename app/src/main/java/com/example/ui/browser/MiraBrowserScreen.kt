@@ -2,92 +2,42 @@ package com.example.ui.browser
 
 import android.content.Intent
 import android.net.Uri
-import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Tab
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.ui.theme.SpaceGroteskFontFamily
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
-
-data class BrowserTab(
-    val id: String,
-    var title: String,
-    var url: String
-)
 
 data class BookmarkItem(
     val title: String,
@@ -109,17 +59,10 @@ fun MiraBrowserScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var tabs by remember {
-        mutableStateOf(
-            listOf(
-                BrowserTab(id = "1", title = "MIRA Search", url = "https://html.duckduckgo.com/html/")
-            )
-        )
-    }
-    var activeTabId by remember { mutableStateOf("1") }
-    val activeTab = tabs.find { it.id == activeTabId } ?: tabs.first()
-
-    var urlInput by remember(activeTab.url) { mutableStateOf(activeTab.url) }
+    var isShowingHome by remember { mutableStateOf(true) }
+    var currentUrl by remember { mutableStateOf("https://www.google.com") }
+    var urlInput by remember { mutableStateOf("") }
+    var googleSearchInput by remember { mutableStateOf("") }
     var pageProgress by remember { mutableIntStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
@@ -127,256 +70,511 @@ fun MiraBrowserScreen(
     var bookmarks by remember {
         mutableStateOf(
             listOf(
-                BookmarkItem("Google AI Studio", "https://aistudio.google.com"),
+                BookmarkItem("Google", "https://www.google.com"),
+                BookmarkItem("YouTube", "https://www.youtube.com"),
                 BookmarkItem("DuckDuckGo", "https://duckduckgo.com"),
                 BookmarkItem("Wikipedia", "https://www.wikipedia.org"),
-                BookmarkItem("Android Developers", "https://developer.android.com")
+                BookmarkItem("AI Studio", "https://aistudio.google.com")
             )
         )
     }
     var downloadHistory by remember { mutableStateOf<List<DownloadRecord>>(emptyList()) }
     var showBookmarksDrawer by remember { mutableStateOf(false) }
     var showDownloadsSheet by remember { mutableStateOf(false) }
-
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
 
-    val isBookmarked = bookmarks.any { it.url == activeTab.url }
+    val navigateToUrl: (String) -> Unit = { query ->
+        val trimmed = query.trim()
+        val target = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            trimmed
+        } else if (trimmed.contains(".") && !trimmed.contains(" ")) {
+            "https://$trimmed"
+        } else {
+            "https://www.google.com/search?q=" + URLEncoder.encode(trimmed, "UTF-8")
+        }
+        currentUrl = target
+        urlInput = target
+        isShowingHome = false
+        webViewInstance?.loadUrl(target)
+    }
 
     BackHandler {
         if (showBookmarksDrawer) {
             showBookmarksDrawer = false
         } else if (showDownloadsSheet) {
             showDownloadsSheet = false
-        } else if (webViewInstance?.canGoBack() == true) {
-            webViewInstance?.goBack()
+        } else if (!isShowingHome) {
+            if (webViewInstance?.canGoBack() == true) {
+                webViewInstance?.goBack()
+            } else {
+                isShowingHome = true
+            }
         } else {
             onBackToChat()
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF030718),
+                        Color(0xFF070F2B),
+                        Color(0xFF091438),
+                        Color(0xFF020510)
+                    )
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("mira_browser_screen")
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Bar (Screen 6): Left: Globe icon, Center: "MIRA Browser", Right: Scan icon
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.statusBarsPadding()) {
-                    // Tab strip & Navigation actions
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            IconButton(
-                                onClick = onBackToChat,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("browser_back_to_chat")
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Chat")
-                            }
-                            IconButton(
-                                onClick = { webViewInstance?.goBack() },
-                                enabled = canGoBack,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                            }
-                            IconButton(
-                                onClick = { webViewInstance?.goForward() },
-                                enabled = canGoForward,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Forward")
-                            }
-                            IconButton(
-                                onClick = { webViewInstance?.reload() },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Reload")
-                            }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    val current = activeTab.url
-                                    if (isBookmarked) {
-                                        bookmarks = bookmarks.filterNot { it.url == current }
-                                        scope.launch { snackbarHostState.showSnackbar("Removed bookmark") }
-                                    } else {
-                                        bookmarks = bookmarks + BookmarkItem(activeTab.title, current)
-                                        scope.launch { snackbarHostState.showSnackbar("Bookmark saved") }
-                                    }
-                                },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                    contentDescription = "Bookmark",
-                                    tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(
-                                onClick = { showBookmarksDrawer = true },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(Icons.Rounded.History, contentDescription = "Bookmarks & History")
-                            }
-                            IconButton(
-                                onClick = { showDownloadsSheet = true },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                BadgedBox(badge = { if (downloadHistory.isNotEmpty()) Badge { Text("${downloadHistory.size}") } }) {
-                                    Icon(Icons.Rounded.Download, contentDescription = "Downloads")
-                                }
-                            }
-                        }
-                    }
-
-                    // URL / Search bar
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                        shape = CircleShape,
+                        color = Color(0xFF0E1A3D),
+                        border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.45f)),
+                        modifier = Modifier.size(38.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        IconButton(
+                            onClick = onBackToChat,
+                            modifier = Modifier.fillMaxSize().testTag("browser_back_button")
                         ) {
                             Icon(
-                                imageVector = if (activeTab.url.startsWith("https")) Icons.Rounded.Lock else Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = if (activeTab.url.startsWith("https")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = "Browser",
+                                tint = Color(0xFF00E5FF),
+                                modifier = Modifier.size(20.dp)
                             )
-                            OutlinedTextField(
-                                value = urlInput,
-                                onValueChange = { urlInput = it },
-                                singleLine = true,
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent
-                                ),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = {
-                                    val query = urlInput.trim()
-                                    val target = if (query.startsWith("http://") || query.startsWith("https://")) {
-                                        query
-                                    } else if (query.contains(".") && !query.contains(" ")) {
-                                        "https://$query"
-                                    } else {
-                                        "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query, "UTF-8")
-                                    }
-                                    activeTab.url = target
-                                    webViewInstance?.loadUrl(target)
-                                }),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("browser_url_input")
-                            )
-                            if (urlInput.isNotBlank()) {
-                                IconButton(
-                                    onClick = { urlInput = "" },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear URL", modifier = Modifier.size(16.dp))
-                                }
-                            }
                         }
                     }
 
-                    if (pageProgress in 1..99) {
-                        LinearProgressIndicator(
-                            progress = { pageProgress / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp),
-                            color = MaterialTheme.colorScheme.primary
+                    Text(
+                        text = "MIRA Browser",
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = Color.White
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF0E1A3D),
+                    border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.35f)),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    IconButton(
+                        onClick = { webViewInstance?.reload() },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CropFree,
+                            contentDescription = "Scan / Viewfinder",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .navigationBarsPadding()
-        ) {
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val url = request?.url?.toString().orEmpty()
-                                if (url.startsWith("http://") || url.startsWith("https://")) {
-                                    return false
-                                }
-                                runCatching {
-                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                }
-                                return true
-                            }
 
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                if (url != null) {
-                                    activeTab.url = url
-                                    urlInput = url
-                                    activeTab.title = view?.title ?: url
-                                    canGoBack = view?.canGoBack() == true
-                                    canGoForward = view?.canGoForward() == true
+            // Top URL / Search Pill (Screen 6): [ G Search or enter URL    🎤 ]
+            Surface(
+                shape = RoundedCornerShape(30.dp),
+                color = Color(0xFF0A132F).copy(alpha = 0.9f),
+                border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "G",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp,
+                        color = Color(0xFF4285F4)
+                    )
+
+                    OutlinedTextField(
+                        value = if (isShowingHome) urlInput else currentUrl,
+                        onValueChange = {
+                            urlInput = it
+                            if (!isShowingHome) currentUrl = it
+                        },
+                        placeholder = {
+                            Text(
+                                "Search or enter URL",
+                                fontSize = 14.sp,
+                                color = Color(0xFF8E9EB8)
+                            )
+                        },
+                        singleLine = true,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            if (urlInput.isNotBlank()) navigateToUrl(urlInput)
+                        }),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("browser_main_url_field")
+                    )
+
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "Voice Search",
+                        tint = Color(0xFF00E5FF),
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable { navigateToUrl("https://www.google.com") }
+                    )
+                }
+            }
+
+            if (pageProgress in 1..99 && !isShowingHome) {
+                LinearProgressIndicator(
+                    progress = { pageProgress / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = Color(0xFF00E5FF)
+                )
+            }
+
+            // Main Content Area
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (isShowingHome) {
+                    // Screen 6: Home Dashboard
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        // Google Logo (Screen 6)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("G", fontSize = 48.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4285F4))
+                            Text("o", fontSize = 48.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEA4335))
+                            Text("o", fontSize = 48.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFBBC05))
+                            Text("g", fontSize = 48.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4285F4))
+                            Text("l", fontSize = 48.sp, fontWeight = FontWeight.Bold, color = Color(0xFF34A853))
+                            Text("e", fontSize = 48.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEA4335))
+                        }
+
+                        Spacer(modifier = Modifier.height(24.dp))
+
+                        // Centered Google Search Input (Screen 6)
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = Color(0xFF0C1635),
+                            border = BorderStroke(1.dp, Color(0xFF1E2E58)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                OutlinedTextField(
+                                    value = googleSearchInput,
+                                    onValueChange = { googleSearchInput = it },
+                                    placeholder = {
+                                        Text(
+                                            "Search on Google...",
+                                            fontSize = 14.sp,
+                                            color = Color(0xFF8E9EB8)
+                                        )
+                                    },
+                                    singleLine = true,
+                                    colors = TextFieldDefaults.colors(
+                                        focusedContainerColor = Color.Transparent,
+                                        unfocusedContainerColor = Color.Transparent,
+                                        focusedIndicatorColor = Color.Transparent,
+                                        unfocusedIndicatorColor = Color.Transparent,
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White
+                                    ),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = {
+                                        if (googleSearchInput.isNotBlank()) navigateToUrl(googleSearchInput)
+                                    }),
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                IconButton(
+                                    onClick = {
+                                        if (googleSearchInput.isNotBlank()) navigateToUrl(googleSearchInput)
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "Search",
+                                        tint = Color(0xFF00E5FF),
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
                             }
                         }
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                super.onProgressChanged(view, newProgress)
-                                pageProgress = newProgress
-                            }
 
-                            override fun onReceivedTitle(view: WebView?, title: String?) {
-                                super.onReceivedTitle(view, title)
-                                if (!title.isNullOrBlank()) {
-                                    activeTab.title = title
+                        Spacer(modifier = Modifier.height(26.dp))
+
+                        // 4 Social Shortcuts (Screen 6: YouTube, Facebook, Instagram, X)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            listOf(
+                                Triple("YouTube", Color(0xFFFF0000), "https://www.youtube.com"),
+                                Triple("Facebook", Color(0xFF1877F2), "https://www.facebook.com"),
+                                Triple("Instagram", Color(0xFFE1306C), "https://www.instagram.com"),
+                                Triple("X", Color(0xFF1A1A1A), "https://x.com")
+                            ).forEach { (name, color, url) ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.clickable { navigateToUrl(url) }
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = color,
+                                        modifier = Modifier.size(50.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            when (name) {
+                                                "YouTube" -> Icon(Icons.Rounded.PlayArrow, contentDescription = name, tint = Color.White, modifier = Modifier.size(26.dp))
+                                                "Facebook" -> Text("f", fontWeight = FontWeight.Bold, fontSize = 26.sp, color = Color.White)
+                                                "Instagram" -> Icon(Icons.Rounded.CameraAlt, contentDescription = name, tint = Color.White, modifier = Modifier.size(24.dp))
+                                                else -> Text("𝕏", fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Color.White)
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(name, fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f))
                                 }
                             }
                         }
-                        loadUrl(activeTab.url)
-                        webViewInstance = this
+
+                        Spacer(modifier = Modifier.height(26.dp))
+
+                        // Quick Access Section (Screen 6): Bookmarks, Downloads, History, Tabs
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "Quick Access",
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                color = Color.White,
+                                modifier = Modifier.padding(bottom = 12.dp)
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                listOf(
+                                    Triple("Bookmarks", Icons.Rounded.Star, Color(0xFF00E5FF)),
+                                    Triple("Downloads", Icons.Rounded.Download, Color(0xFF00B0FF)),
+                                    Triple("History", Icons.Rounded.History, Color(0xFF7C4DFF)),
+                                    Triple("Tabs", Icons.Rounded.Tab, Color(0xFF00E5FF))
+                                ).forEach { (title, icon, tint) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = Color(0xFF0C1635),
+                                        border = BorderStroke(1.dp, Color(0xFF1A2A54)),
+                                        modifier = Modifier
+                                            .size(76.dp)
+                                            .clickable {
+                                                when (title) {
+                                                    "Bookmarks" -> showBookmarksDrawer = true
+                                                    "Downloads" -> showDownloadsSheet = true
+                                                    else -> showBookmarksDrawer = true
+                                                }
+                                            }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(icon, contentDescription = title, tint = tint, modifier = Modifier.size(24.dp))
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(title, fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Curved Earth horizon glow at bottom (Screen 6)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            Color(0xFF00E5FF).copy(alpha = 0.25f),
+                                            Color(0xFF1976D2).copy(alpha = 0.15f),
+                                            Color.Transparent
+                                        ),
+                                        radius = 350f
+                                    )
+                                )
+                        )
                     }
-                },
-                update = { webView ->
-                    if (webView.url != activeTab.url) {
-                        webView.loadUrl(activeTab.url)
+                } else {
+                    // Full WebView rendering web page
+                    AndroidView(
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.loadWithOverviewMode = true
+                                settings.useWideViewPort = true
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                        val url = request?.url?.toString().orEmpty()
+                                        if (url.startsWith("http://") || url.startsWith("https://")) {
+                                            return false
+                                        }
+                                        runCatching {
+                                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                        }
+                                        return true
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        if (url != null) {
+                                            currentUrl = url
+                                            urlInput = url
+                                            canGoBack = view?.canGoBack() == true
+                                            canGoForward = view?.canGoForward() == true
+                                        }
+                                    }
+                                }
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        super.onProgressChanged(view, newProgress)
+                                        pageProgress = newProgress
+                                    }
+                                }
+                                loadUrl(currentUrl)
+                                webViewInstance = this
+                            }
+                        },
+                        update = { webView ->
+                            if (webView.url != currentUrl) {
+                                webView.loadUrl(currentUrl)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            // Bottom Browser Navigation Bar (Screen 6): [ < ] [ > ] [ 🏠 ] [ ⛶ ] [ ≡ ]
+            Surface(
+                color = Color(0xFF060D22).copy(alpha = 0.98f),
+                border = BorderStroke(0.6.dp, Color(0xFF17264E)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceAround,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (!isShowingHome) {
+                                if (webViewInstance?.canGoBack() == true) webViewInstance?.goBack() else isShowingHome = true
+                            }
+                        },
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+
+                    IconButton(
+                        onClick = { if (!isShowingHome) webViewInstance?.goForward() },
+                        enabled = canGoForward,
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "Forward",
+                            tint = if (canGoForward) Color.White else Color(0xFF455A7A)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { isShowingHome = true },
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Home,
+                            contentDescription = "Home",
+                            tint = if (isShowingHome) Color(0xFF00E5FF) else Color.White
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (!isShowingHome) webViewInstance?.reload() else isShowingHome = false
+                        },
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White)
+                    }
+
+                    IconButton(
+                        onClick = { showBookmarksDrawer = true },
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = Color.White)
+                    }
+                }
+            }
         }
     }
 
@@ -384,11 +582,11 @@ fun MiraBrowserScreen(
         androidx.compose.ui.window.Dialog(onDismissRequest = { showBookmarksDrawer = false }) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = Color(0xFF080F26),
+                border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.4f)),
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
-                    .height(500.dp)
+                    .height(480.dp)
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(
@@ -396,9 +594,9 @@ fun MiraBrowserScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Bookmarks & Quick Sites", style = MaterialTheme.typography.titleMedium)
+                        Text("Bookmarks & History", style = MaterialTheme.typography.titleMedium, color = Color.White)
                         IconButton(onClick = { showBookmarksDrawer = false }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close")
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
@@ -406,20 +604,24 @@ fun MiraBrowserScreen(
                         items(bookmarks) { b ->
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                color = Color(0xFF0C1635),
+                                border = BorderStroke(0.6.dp, Color(0xFF1B2B56)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        activeTab.url = b.url
-                                        activeTab.title = b.title
-                                        urlInput = b.url
-                                        webViewInstance?.loadUrl(b.url)
+                                        navigateToUrl(b.url)
                                         showBookmarksDrawer = false
                                     }
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(b.title, style = MaterialTheme.typography.titleSmall)
-                                    Text(b.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(b.title, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                                    Text(
+                                        b.url,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF00E5FF),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -433,11 +635,11 @@ fun MiraBrowserScreen(
         androidx.compose.ui.window.Dialog(onDismissRequest = { showDownloadsSheet = false }) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = Color(0xFF080F26),
+                border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.4f)),
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
-                    .height(460.dp)
+                    .height(420.dp)
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(
@@ -445,31 +647,18 @@ fun MiraBrowserScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("MIRA Browser Downloads", style = MaterialTheme.typography.titleMedium)
+                        Text("MIRA Browser Downloads", style = MaterialTheme.typography.titleMedium, color = Color.White)
                         IconButton(onClick = { showDownloadsSheet = false }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close")
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    if (downloadHistory.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No downloads yet. Files downloaded from web pages will appear here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(downloadHistory) { d ->
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(d.filename, style = MaterialTheme.typography.titleSmall)
-                                        Text(d.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                        }
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "Downloaded media and web files appear here automatically.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF8E9EB8)
+                        )
                     }
                 }
             }

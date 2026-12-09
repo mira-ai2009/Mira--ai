@@ -37,6 +37,12 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.animation.core.*
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import kotlin.math.sin
+import com.example.ui.theme.SpaceGroteskFontFamily
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Search
@@ -1337,6 +1343,17 @@ fun VoiceInteractionDialog(
     onStopSpeaking: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val infiniteTransition = rememberInfiniteTransition(label = "equalizer_wave")
+    val phase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.283f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "phase"
+    )
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1347,43 +1364,98 @@ fun VoiceInteractionDialog(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            MaterialTheme.colorScheme.background,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                            MaterialTheme.colorScheme.background
+                            Color(0xFF030612),
+                            Color(0xFF060C22),
+                            Color(0xFF091436),
+                            Color(0xFF02040B)
                         )
                     )
                 )
                 .safeDrawingPadding()
-                .padding(24.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .testTag("voice_dialog_root")
         ) {
-            IconButton(
-                onClick = onDismiss,
+            // Ambient orbital energy glow in background (Screen 3)
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(48.dp)
-                    .testTag("close_voice_mode_button")
-            ) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close voice mode")
-            }
+                    .align(Alignment.Center)
+                    .size(340.dp)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF00E5FF).copy(alpha = 0.18f),
+                                Color(0xFF7C4DFF).copy(alpha = 0.12f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
 
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
+            // Top Bar (Screen 3): Left: share/network pill, Center: "MIRA AI 👑", Right: profile avatar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant
+                    shape = CircleShape,
+                    color = Color(0xFF0D1735),
+                    border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.45f)),
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    Text(
-                        text = "Voice Mode • $languageLabel",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share",
+                            tint = Color(0xFF00E5FF),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(32.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "MIRA AI",
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        letterSpacing = 1.4.sp,
+                        color = Color.White
+                    )
+                    Text(text = "👑", fontSize = 18.sp)
+                }
 
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF162244),
+                    border = BorderStroke(1.5.dp, Color(0xFF00E5FF).copy(alpha = 0.8f)),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "M",
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00E5FF),
+                            fontSize = 16.sp
+                        )
+                    }
+                }
+            }
+
+            // Main Center Column (Screen 3)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                // 3D Fireball Orb (Listening state)
                 MiraOrb(
                     orbState = when {
                         isListening -> MiraOrbState.LISTENING
@@ -1392,32 +1464,86 @@ fun VoiceInteractionDialog(
                         else -> MiraOrbState.IDLE
                     },
                     voiceLevel = voiceLevel,
-                    modifier = Modifier.size(200.dp)
+                    modifier = Modifier
+                        .size(210.dp)
+                        .testTag("voice_orb_listening")
                 )
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
+                // Text: "Listening..."
                 Text(
                     text = when {
                         isListening -> "Listening..."
-                        isGenerating -> "Mira is thinking..."
-                        isSpeaking -> "Mira is speaking..."
-                        else -> "Tap the microphone to speak"
+                        isGenerating -> "Thinking..."
+                        isSpeaking -> "Speaking..."
+                        else -> "Tap to speak"
                     },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 22.sp,
+                    color = Color.White
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Dynamic Neon Audio Equalizer Soundwave (Screen 3)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .height(56.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val barCount = 28
+                    val gradient = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFF00E5FF),
+                            Color(0xFF7C4DFF),
+                            Color(0xFFFF4081)
+                        )
+                    )
+
+                    for (i in 0 until barCount) {
+                        // Symmetrical sine wave pulse modulated by voiceLevel and phase
+                        val normalizedIdx = (i - barCount / 2f) / (barCount / 2f)
+                        val envelope = (1f - (normalizedIdx * normalizedIdx)).coerceIn(0.2f, 1f)
+                        val sinValue = (sin(phase + i * 0.45f) + 1f) / 2f
+                        val audioBoost = if (isListening) (voiceLevel * 25f) else 0f
+                        val barHeight = (8f + (sinValue * 36f * envelope) + audioBoost).coerceIn(6f, 52f)
+
+                        Box(
+                            modifier = Modifier
+                                .width(3.2.dp)
+                                .height(barHeight.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(gradient)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                // Subtext: "Say "MIRA", "HEY MIRA" or "HEY"" (Screen 3)
+                Text(
+                    text = "Say \"MIRA\", \"HEY MIRA\"\nor \"HEY\"",
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center,
+                    lineHeight = 20.sp
+                )
 
                 if (partialTranscript.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "\"$partialTranscript\"",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.primary,
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontSize = 15.sp,
+                        color = Color(0xFF00E5FF),
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(max = 400.dp)
+                        modifier = Modifier.padding(horizontal = 24.dp)
                     )
                 }
 
@@ -1425,47 +1551,44 @@ fun VoiceInteractionDialog(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = voiceError,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFF5252),
                         textAlign = TextAlign.Center
                     )
                 }
+            }
 
-                Spacer(modifier = Modifier.height(36.dp))
-
+            // Bottom Red/Dark Pill Cancel Button (Screen 3)
+            Surface(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(50),
+                color = Color(0xFF1F0B1A),
+                border = BorderStroke(1.2.dp, Color(0xFFFF4081).copy(alpha = 0.7f)),
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .height(48.dp)
+                    .padding(bottom = 4.dp)
+                    .testTag("voice_cancel_button")
+            ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
-                        onClick = onToggleListening,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier
-                            .height(58.dp)
-                            .testTag("voice_mic_action_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (isListening) "Stop Listening" else "Speak Now")
-                    }
-
-                    if (isSpeaking) {
-                        OutlinedButton(
-                            onClick = onStopSpeaking,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.height(58.dp)
-                        ) {
-                            Icon(Icons.Rounded.Stop, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Stop Speaking")
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cancel",
+                        tint = Color(0xFFFF5252),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Cancel",
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        color = Color(0xFFFF5252)
+                    )
                 }
             }
         }
