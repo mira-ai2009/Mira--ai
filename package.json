@@ -1,0 +1,10 @@
+{
+  "name": "project",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MIRA AI — Firebase Cloud Functions backend for the Android app",
+  "scripts": {
+    "dev": "node functions/devServer.js --port 4000",
+    "test": "npm --prefix functions test"
+  }
+}

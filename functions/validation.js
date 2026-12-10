@@ -34,10 +34,27 @@ function normalizePlatform(raw) {
   return s === "x_twitter" ? "x" : s;
 }
 
+const PREVIEW_ALLOWED_ORIGINS = new Set([
+  "https://e2b.app",
+  "https://agent37.app",
+  "https://on.boat.dev",
+]);
+
 function isAllowedCorsOrigin(origin, projectId) {
   // Native Android OkHttp requests do not send a browser Origin header.
   if (!origin) {
     return true;
+  }
+  if (PREVIEW_ALLOWED_ORIGINS.has(origin)) {
+    return true;
+  }
+  try {
+    const { hostname } = new URL(origin);
+    if (["e2b.app", "agent37.app", "on.boat.dev"].some((d) => hostname === d || hostname.endsWith(`.${d}`))) {
+      return true;
+    }
+  } catch (_err) {
+    return false;
   }
   const cleanProject = String(projectId || "").trim();
   if (!cleanProject) {

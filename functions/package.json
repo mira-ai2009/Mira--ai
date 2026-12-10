@@ -4,6 +4,7 @@
   "main": "index.js",
   "scripts": {
     "serve": "firebase emulators:start --only functions",
+    "dev": "node devServer.js",
     "shell": "firebase functions:shell",
     "deploy": "firebase deploy --only functions",
     "test": "node --test test/validation.test.js test/failover.test.js"

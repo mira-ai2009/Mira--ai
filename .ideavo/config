@@ -1,0 +1,65 @@
+{
+  "systemSetup": [
+    {
+      "name": "Install Firebase CLI",
+      "command": "npm i -g firebase-tools"
+    }
+  ],
+  "templateName": "custom",
+  "projectDependencies": [
+    {
+      "name": "Install Dependencies",
+      "command": "npm --prefix functions install"
+    }
+  ],
+  "codeChecks": [
+    {
+      "name": "Run Function Tests",
+      "command": "npm --prefix functions test"
+    }
+  ],
+  "buildSteps": [
+    {
+      "name": "Build Functions Bundle",
+      "command": "npm --prefix functions install --omit=dev"
+    }
+  ],
+  "runStep": [
+    {
+      "name": "Run Dev Server",
+      "command": "node functions/devServer.js --port 4000",
+      "port": 4000
+    }
+  ],
+  "deploySteps": [
+    {
+      "name": "Deploy Functions and Firestore Rules",
+      "command": "npm --prefix functions run deploy"
+    }
+  ],
+  "cleanupFiles": [
+    "node_modules",
+    "functions/node_modules",
+    "functions/package-lock.json",
+    "package-lock.json",
+    "public/index.html",
+    "functions/devServer.js",
+    "app/build",
+    "build",
+    ".gradle",
+    "firebase-debug.log",
+    "firebase-debug.*.log",
+    ".env.local"
+  ],
+  "packageManager": "npm",
+  "envPaths": [
+    {
+      "name": "default",
+      "path": ".env"
+    },
+    {
+      "name": "functions",
+      "path": "functions/.env"
+    }
+  ]
+}
