@@ -24,3 +24,5 @@ functions/node_modules/
 debug.keystore
 *-debug.log
 
+.ideavo/project
+*.log
