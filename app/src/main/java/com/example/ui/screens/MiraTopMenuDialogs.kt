@@ -675,11 +675,27 @@ fun SubFeatureDetailDialog(
                                             color = Color.White,
                                             fontWeight = FontWeight.Bold
                                         )
-                                        Text(
+                                         Text(
                                             text = "Firebase Init: ${if (FirebaseSafeInit.isDefaultAppInitialized()) "Ready" else (FirebaseSafeInit.initializationError ?: "Unavailable")}",
                                             color = Color(0xFF00E5FF),
                                             fontSize = 12.sp
                                         )
+                                        Text(
+                                            text = "Firebase Auth: ${if (FirebaseSafeInit.safeAuth(context) != null) "Ready" else (FirebaseSafeInit.authInitializationError ?: "Unavailable")}",
+                                            color = if (FirebaseSafeInit.safeAuth(context) != null) Color(0xFF00E676) else Color(0xFFFF8A80),
+                                            fontSize = 12.sp
+                                        )
+                                        val startupLogsText = remember(context) {
+                                            FirebaseSafeInit.getStartupLogsSnapshot().joinToString("\n")
+                                        }
+                                        if (startupLogsText.isNotBlank()) {
+                                            Text(
+                                                text = "Startup Log Buffer:\n$startupLogsText",
+                                                color = Color(0xFF8E9EB8),
+                                                fontSize = 10.sp,
+                                                lineHeight = 13.sp
+                                            )
+                                        }
                                         val crashLog = lastCrashReport
                                         if (crashLog.isNullOrBlank()) {
                                             Text(

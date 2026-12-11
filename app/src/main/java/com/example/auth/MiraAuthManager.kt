@@ -254,7 +254,10 @@ fun onGoogleSignInClicked(
     onAuthCancelled: (String) -> Unit = {}
 ) {
     val auth = FirebaseSafeInit.safeAuth(context) ?: run {
-        onAuthError("Firebase Authentication is not initialized on this device.")
+        val reason = FirebaseSafeInit.authInitializationError
+            ?: FirebaseSafeInit.initializationError
+            ?: "Default FirebaseApp failed to initialize."
+        onAuthError("Firebase Authentication is not initialized on this device ($reason).")
         return
     }
     if (credentialManager == null) {

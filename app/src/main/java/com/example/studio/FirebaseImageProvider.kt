@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import com.example.data.preferences.SparkQuotaState
+import com.example.firebase.FirebaseSafeInit
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.ImageConfig
@@ -117,6 +118,9 @@ class FirebaseImageProvider(
                                 .setAspectRatio(request.aspectRatio.firebaseAspectRatio)
                                 .setImageSize(ImageSize.SIZE_1K)
                                 .build()
+                        }
+                        check(FirebaseSafeInit.ensureInitialized(context)) {
+                            FirebaseSafeInit.initializationError ?: "Default FirebaseApp is not initialized."
                         }
                         val model = Firebase.ai.generativeModel(
                             modelName = request.modelTier.modelId,

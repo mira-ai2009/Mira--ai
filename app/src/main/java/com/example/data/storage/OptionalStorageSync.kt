@@ -1,9 +1,11 @@
 package com.example.data.storage
 
+import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.example.data.preferences.SparkQuotaState
 import com.example.data.preferences.SparkQuotaTracker
+import com.example.firebase.FirebaseSafeInit
 import com.google.firebase.Firebase
 import com.google.firebase.storage.storage
 import com.google.firebase.storage.storageMetadata
@@ -23,7 +25,8 @@ sealed interface StudioMediaUploadResult {
 }
 
 class OptionalStorageSync(
-    private val quotaTracker: SparkQuotaTracker
+    private val quotaTracker: SparkQuotaTracker,
+    private val context: Context? = null
 ) {
     suspend fun tryBackupAttachment(
         userId: String,
@@ -43,6 +46,10 @@ class OptionalStorageSync(
         }
 
         return try {
+            context?.let { FirebaseSafeInit.ensureInitialized(it) }
+            check(FirebaseSafeInit.isDefaultAppInitialized()) {
+                FirebaseSafeInit.initializationError ?: "Default FirebaseApp is not initialized."
+            }
             val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
             val path = "users/$userId/attachments/${UUID.randomUUID()}_$safeName"
             val ref = Firebase.storage.reference.child(path)
@@ -83,6 +90,10 @@ class OptionalStorageSync(
         }
 
         return try {
+            context?.let { FirebaseSafeInit.ensureInitialized(it) }
+            check(FirebaseSafeInit.isDefaultAppInitialized()) {
+                FirebaseSafeInit.initializationError ?: "Default FirebaseApp is not initialized."
+            }
             val safeMediaId = mediaId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)
             val path = "users/$userId/studio/${safeMediaId}.$extension"
             val ref = Firebase.storage.reference.child(path)

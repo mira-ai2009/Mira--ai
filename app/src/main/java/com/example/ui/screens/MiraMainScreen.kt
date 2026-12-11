@@ -155,13 +155,14 @@ fun MiraMainScreen(
                         }
                     }
                 }
-                val repo = MiraFirestoreRepository(db)
+                val authInstance = FirebaseSafeInit.safeAuth(app)
+                val repo = MiraFirestoreRepository(db, authInstance)
                 val toolEngine = MiraToolEngine(app)
                 val backendConfig = BackendMediaConfig(app)
-                val aiService = MiraAiService(toolEngine, backendConfig)
+                val aiService = MiraAiService(toolEngine, backendConfig, appContext = app)
                 val voiceManager = VoiceAssistantManager(app)
                 val quotaTracker = SparkQuotaTracker(app)
-                val storageSync = OptionalStorageSync(quotaTracker)
+                val storageSync = OptionalStorageSync(quotaTracker, app)
                 val networkMonitor = NetworkConnectivityMonitor(app)
                 MiraViewModel(
                     repository = repo,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
+import com.example.R
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.appcheck.FirebaseAppCheck
@@ -11,13 +12,15 @@ import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import java.util.concurrent.CopyOnWriteArrayList
 
-private const val TAG = "AppCheckInit"
+private const val TAG = "FirebaseInit"
 
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+private const val MAX_STARTUP_LOGS = 24
 
 data class AppCheckDiagnosticStatus(
     val isDebugBuild: Boolean = BuildConfig.DEBUG,
@@ -29,36 +32,149 @@ data class AppCheckDiagnosticStatus(
 
 object FirebaseSafeInit {
     private val initLock = Any()
+    private val startupLogs = CopyOnWriteArrayList<String>()
 
     @Volatile
     var initializationError: String? = null
         private set
 
+    @Volatile
+    var authInitializationError: String? = null
+        private set
+
+    private fun recordLog(message: String, throwable: Throwable? = null) {
+        if (throwable != null) {
+            Log.e(TAG, message, throwable)
+        } else {
+            Log.i(TAG, message)
+        }
+        val entry = if (throwable != null) {
+            "$message (${throwable::class.java.simpleName}: ${throwable.message ?: "no detail"})"
+        } else {
+            message
+        }
+        startupLogs.add(entry)
+        while (startupLogs.size > MAX_STARTUP_LOGS) {
+            startupLogs.removeAt(0)
+        }
+    }
+
+    fun getStartupLogsSnapshot(): List<String> = startupLogs.toList()
+
+    internal fun buildFirebaseOptionsOrNull(
+        googleAppId: String,
+        googleApiKey: String,
+        projectId: String?,
+        gcmSenderId: String?,
+        storageBucket: String?,
+        recaptchaSiteKey: String? = null
+    ): FirebaseOptions? {
+        val cleanAppId = googleAppId.trim()
+        val cleanApiKey = googleApiKey.trim()
+        if (cleanAppId.isEmpty() || cleanApiKey.isEmpty()) return null
+
+        return FirebaseOptions.Builder()
+            .setApplicationId(cleanAppId)
+            .setApiKey(cleanApiKey)
+            .apply {
+                projectId?.trim()?.takeIf { it.isNotEmpty() }?.let { setProjectId(it) }
+                gcmSenderId?.trim()?.takeIf { it.isNotEmpty() }?.let { setGcmSenderId(it) }
+                storageBucket?.trim()?.takeIf { it.isNotEmpty() }?.let { setStorageBucket(it) }
+                recaptchaSiteKey?.trim()?.takeIf { it.isNotEmpty() }?.let { setGaTrackingId(null) }
+            }
+            .build()
+    }
+
+    private fun buildOptionsFromCompiledResources(context: Context): FirebaseOptions? {
+        val googleAppId = runCatching { context.getString(R.string.google_app_id) }.getOrDefault("")
+        val googleApiKey = runCatching { context.getString(R.string.google_api_key) }.getOrDefault("")
+        val projectId = runCatching { context.getString(R.string.project_id) }.getOrNull()
+        val gcmSenderId = runCatching { context.getString(R.string.gcm_defaultSenderId) }.getOrNull()
+        val storageBucket = runCatching { context.getString(R.string.google_storage_bucket) }.getOrNull()
+        return buildFirebaseOptionsOrNull(
+            googleAppId = googleAppId,
+            googleApiKey = googleApiKey,
+            projectId = projectId,
+            gcmSenderId = gcmSenderId,
+            storageBucket = storageBucket
+        )
+    }
+
     fun ensureInitialized(context: Context): Boolean {
         val appContext = context.applicationContext ?: context
         synchronized(initLock) {
             return try {
-                if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+                if (isDefaultAppInitialized()) {
+                    val opts = FirebaseApp.getInstance().options
+                    initializationError = null
+                    if (startupLogs.isEmpty()) {
+                        recordLog(
+                            "Default FirebaseApp active (projectId=${opts.projectId}, appId=${opts.applicationId})"
+                        )
+                    }
+                    true
+                } else {
+                    recordLog("Default FirebaseApp not active yet; starting explicit initialization...")
+
+                    // 1. Standard resource-based initialization
+                    val fromDefault = runCatching { FirebaseApp.initializeApp(appContext) }
+                        .onFailure { recordLog("FirebaseApp.initializeApp(context) failed", it) }
+                        .getOrNull()
+
+                    if (fromDefault != null && isDefaultAppInitialized()) {
+                        val opts = fromDefault.options
+                        initializationError = null
+                        recordLog("FirebaseApp.initializeApp(context) succeeded (projectId=${opts.projectId})")
+                        return true
+                    }
+
+                    // 2. Explicit FirebaseOptions.fromResource fallback
+                    val resourceOptions = runCatching { FirebaseOptions.fromResource(appContext) }
+                        .onFailure { recordLog("FirebaseOptions.fromResource failed", it) }
+                        .getOrNull()
+                    if (resourceOptions != null) {
+                        val fromResource = runCatching {
+                            if (isDefaultAppInitialized()) FirebaseApp.getInstance()
+                            else FirebaseApp.initializeApp(appContext, resourceOptions)
+                        }.onFailure { recordLog("FirebaseApp.initializeApp(context, fromResource) failed", it) }
+                            .getOrNull()
+                        if (fromResource != null && isDefaultAppInitialized()) {
+                            initializationError = null
+                            recordLog("FirebaseApp initialized via FirebaseOptions.fromResource (projectId=${fromResource.options.projectId})")
+                            return true
+                        }
+                    }
+
+                    // 3. Compiled R.string fallback (resilient to StringResourceValueReader package lookup issues)
+                    val compiledOptions = buildOptionsFromCompiledResources(appContext)
+                    if (compiledOptions != null) {
+                        val fromCompiled = runCatching {
+                            if (isDefaultAppInitialized()) FirebaseApp.getInstance()
+                            else FirebaseApp.initializeApp(appContext, compiledOptions)
+                        }.onFailure { recordLog("FirebaseApp.initializeApp(context, R.string) failed", it) }
+                            .getOrNull()
+                        if (fromCompiled != null && isDefaultAppInitialized()) {
+                            initializationError = null
+                            recordLog("FirebaseApp initialized via compiled R.string fallback (projectId=${fromCompiled.options.projectId})")
+                            return true
+                        }
+                    }
+
+                    val reason = "FirebaseApp initialization returned null (google_app_id=${compiledOptions?.applicationId ?: "missing"})."
+                    initializationError = reason
+                    recordLog(reason)
+                    false
+                }
+            } catch (t: Throwable) {
+                if (isDefaultAppInitialized()) {
                     initializationError = null
                     true
                 } else {
-                    val initialized = FirebaseApp.initializeApp(appContext)
-                        ?: FirebaseOptions.fromResource(appContext)?.let { options ->
-                            FirebaseApp.initializeApp(appContext, options)
-                        }
-                    if (initialized != null || FirebaseApp.getApps(appContext).isNotEmpty()) {
-                        initializationError = null
-                        true
-                    } else {
-                        initializationError = "FirebaseApp.initializeApp returned null (missing FirebaseOptions)."
-                        Log.e(TAG, initializationError!!)
-                        false
-                    }
+                    val reason = "${t::class.java.simpleName}: ${t.localizedMessage ?: "Firebase init error"}"
+                    initializationError = reason
+                    recordLog("Firebase initialization failed cleanly", t)
+                    false
                 }
-            } catch (t: Throwable) {
-                initializationError = t.localizedMessage ?: t::class.java.simpleName
-                Log.e(TAG, "Firebase initialization failed safely", t)
-                false
             }
         }
     }
@@ -71,32 +187,48 @@ object FirebaseSafeInit {
     }
 
     fun safeAuth(context: Context? = null): FirebaseAuth? {
-        if (context != null && !ensureInitialized(context)) return null
-        if (!isDefaultAppInitialized()) return null
-        return runCatching { FirebaseAuth.getInstance() }
-            .onFailure { Log.e(TAG, "FirebaseAuth.getInstance failed safely", it) }
+        if (context != null && !ensureInitialized(context)) {
+            authInitializationError = initializationError ?: "Default FirebaseApp is not initialized."
+            return null
+        }
+        val app = runCatching { FirebaseApp.getInstance() }
+            .onFailure {
+                val msg = "Default FirebaseApp missing before FirebaseAuth: ${it.localizedMessage ?: it::class.java.simpleName}"
+                authInitializationError = msg
+                recordLog(msg, it)
+            }
+            .getOrNull() ?: return null
+
+        return runCatching { FirebaseAuth.getInstance(app) }
+            .onSuccess { authInitializationError = null }
+            .onFailure {
+                val msg = "FirebaseAuth.getInstance failed: ${it.localizedMessage ?: it::class.java.simpleName}"
+                authInitializationError = msg
+                recordLog(msg, it)
+            }
             .getOrNull()
     }
 
     fun safeFirestore(context: Context, dbId: String): FirebaseFirestore? {
         if (!ensureInitialized(context)) return null
+        val app = runCatching { FirebaseApp.getInstance() }.getOrNull() ?: return null
         val cleanDbId = dbId.trim()
         if (cleanDbId.isNotEmpty()) {
-            val named = runCatching { FirebaseFirestore.getInstance(cleanDbId) }
-                .onFailure { Log.w(TAG, "Named Firestore '$cleanDbId' unavailable; trying default DB", it) }
+            val named = runCatching { FirebaseFirestore.getInstance(app, cleanDbId) }
+                .onFailure { recordLog("Named Firestore '$cleanDbId' unavailable; trying default DB", it) }
                 .getOrNull()
             if (named != null) return named
         }
-        return runCatching { FirebaseFirestore.getInstance() }
-            .onFailure { Log.e(TAG, "Default FirebaseFirestore.getInstance failed safely", it) }
+        return runCatching { FirebaseFirestore.getInstance(app) }
+            .onFailure { recordLog("Default FirebaseFirestore.getInstance failed", it) }
             .getOrNull()
     }
 
     fun safeAppCheck(context: Context? = null): FirebaseAppCheck? {
         if (context != null && !ensureInitialized(context)) return null
-        if (!isDefaultAppInitialized()) return null
-        return runCatching { FirebaseAppCheck.getInstance() }
-            .onFailure { Log.w(TAG, "FirebaseAppCheck.getInstance failed safely", it) }
+        val app = runCatching { FirebaseApp.getInstance() }.getOrNull() ?: return null
+        return runCatching { FirebaseAppCheck.getInstance(app) }
+            .onFailure { recordLog("FirebaseAppCheck.getInstance failed", it) }
             .getOrNull()
     }
 }
@@ -110,11 +242,6 @@ object AppCheckDiagnostics {
         status = next
     }
 
-    /**
-     * Reads the device-local App Check debug secret generated by DebugAppCheckProviderFactory
-     * in debug builds so users sideloading a debug APK can register it in Firebase Console
-     * without needing a PC / adb logcat. Returns null in release builds.
-     */
     fun readLocalDebugSecret(context: Context): String? {
         if (!BuildConfig.DEBUG) return null
         val appContext = context.applicationContext ?: context
@@ -171,7 +298,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     appliedIntentToken = debugToken
                     Log.d(TAG, "App Check debug secret configured successfully.")
                 } else if (!appCheckProviderConfigured) {
-                    Log.w(TAG, "No debug token found in Intent extra.")
+                    Log.d(TAG, "No debug token supplied via Launch Intent.")
                 }
 
                 if (!appCheckProviderConfigured || newTokenArrived) {
@@ -179,7 +306,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                         DebugAppCheckProviderFactory.getInstance()
                     )
                     appCheckProviderConfigured = true
-                    Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+                    Log.i(TAG, "DebugAppCheckProviderFactory installed.")
                 }
 
                 val hasIntentToken = appliedIntentToken != null
@@ -214,7 +341,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                             RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                         )
                         appCheckProviderConfigured = true
-                        Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+                        Log.i(TAG, "RecaptchaAppCheckProviderFactory installed.")
                         AppCheckDiagnostics.update(
                             AppCheckDiagnosticStatus(
                                 isDebugBuild = false,

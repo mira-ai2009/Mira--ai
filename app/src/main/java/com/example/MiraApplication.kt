@@ -12,10 +12,10 @@ class MiraApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
-        // Capture any uncaught startup/runtime exception details for in-app diagnostics before delegating
+        // Capture any uncaught startup/runtime exception details before initializing SDKs
         CrashDiagnostics.install(this)
 
-        // Guard Android P+ WebView multi-process data directory conflicts if any secondary process runs
+        // Guard Android P+ WebView multi-process data directory conflicts if a secondary process runs
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val processName = runCatching { getProcessName() }.getOrNull()
             if (!processName.isNullOrBlank() && processName != packageName) {
@@ -28,12 +28,24 @@ class MiraApplication : Application() {
             }
         }
 
-        // Safely initialize FirebaseApp and default App Check provider once at Application startup
-        val firebaseReady = FirebaseSafeInit.ensureInitialized(this)
+        val appCtx = applicationContext ?: this
+        val firebaseReady = FirebaseSafeInit.ensureInitialized(appCtx)
         if (firebaseReady) {
-            configureAppCheck(this, null)
+            configureAppCheck(appCtx, null)
+            val authReady = FirebaseSafeInit.safeAuth(appCtx) != null
+            if (authReady) {
+                Log.i(TAG, "Firebase startup check passed: Default FirebaseApp and FirebaseAuth initialized.")
+            } else {
+                Log.e(
+                    TAG,
+                    "Firebase startup check partial failure: FirebaseApp is ready, but FirebaseAuth failed: ${FirebaseSafeInit.authInitializationError}"
+                )
+            }
         } else {
-            Log.e(TAG, "Firebase initialization did not complete at Application startup: ${FirebaseSafeInit.initializationError}")
+            Log.e(
+                TAG,
+                "Firebase startup check failed in MiraApplication.onCreate: ${FirebaseSafeInit.initializationError}"
+            )
         }
     }
 

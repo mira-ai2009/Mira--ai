@@ -108,7 +108,8 @@ class MiraAiService(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val appContext: android.content.Context? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -199,16 +200,22 @@ class MiraAiService(
         modelName: String,
         level: ThinkingLevel,
         systemInstructionText: String
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = modelName,
-        generationConfig = generationConfig {
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
-            }
-        },
-        systemInstruction = content { text(systemInstructionText) },
-        tools = miraTools
-    )
+    ): GenerativeModel {
+        appContext?.let { FirebaseSafeInit.ensureInitialized(it) }
+        check(FirebaseSafeInit.isDefaultAppInitialized()) {
+            FirebaseSafeInit.initializationError ?: "Default FirebaseApp is not initialized."
+        }
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = content { text(systemInstructionText) },
+            tools = miraTools
+        )
+    }
 
     private fun classifyFailure(e: Throwable): FailureCategory {
         val msg = e.message.orEmpty().lowercase()

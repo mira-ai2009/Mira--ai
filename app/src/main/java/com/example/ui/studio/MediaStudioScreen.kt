@@ -146,9 +146,10 @@ fun MediaStudioScreen(
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val dbId = runCatching { app.getString(R.string.firestore_database_id) }.getOrDefault("")
                 val db = FirebaseSafeInit.safeFirestore(app, dbId)
-                val repo = MiraFirestoreRepository(db)
+                val authInstance = FirebaseSafeInit.safeAuth(app)
+                val repo = MiraFirestoreRepository(db, authInstance)
                 val quotaTracker = SparkQuotaTracker(app)
-                val storageSync = OptionalStorageSync(quotaTracker)
+                val storageSync = OptionalStorageSync(quotaTracker, app)
                 val networkMonitor = NetworkConnectivityMonitor(app)
                 val backendConfig = BackendMediaConfig(app)
                 val registry = MediaProviderRegistry(
