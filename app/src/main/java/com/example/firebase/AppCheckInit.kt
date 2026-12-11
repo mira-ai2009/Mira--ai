@@ -85,12 +85,20 @@ object FirebaseSafeInit {
             .build()
     }
 
+    private fun getResourceString(context: Context, name: String): String {
+        val resId = context.resources.getIdentifier(name, "string", context.packageName)
+        if (resId != 0) {
+            return runCatching { context.getString(resId) }.getOrDefault("")
+        }
+        return ""
+    }
+
     private fun buildOptionsFromCompiledResources(context: Context): FirebaseOptions? {
-        val googleAppId = runCatching { context.getString(R.string.google_app_id) }.getOrDefault("")
-        val googleApiKey = runCatching { context.getString(R.string.google_api_key) }.getOrDefault("")
-        val projectId = runCatching { context.getString(R.string.project_id) }.getOrNull()
-        val gcmSenderId = runCatching { context.getString(R.string.gcm_defaultSenderId) }.getOrNull()
-        val storageBucket = runCatching { context.getString(R.string.google_storage_bucket) }.getOrNull()
+        val googleAppId = getResourceString(context, "google_app_id")
+        val googleApiKey = getResourceString(context, "google_api_key")
+        val projectId = getResourceString(context, "project_id").takeIf { it.isNotBlank() }
+        val gcmSenderId = getResourceString(context, "gcm_defaultSenderId").takeIf { it.isNotBlank() }
+        val storageBucket = getResourceString(context, "google_storage_bucket").takeIf { it.isNotBlank() }
         return buildFirebaseOptionsOrNull(
             googleAppId = googleAppId,
             googleApiKey = googleApiKey,
