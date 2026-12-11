@@ -880,6 +880,14 @@ fun MiraMainScreen(
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (chatError!!.contains("App Check", ignoreCase = true)) {
+                                        TextButton(
+                                            onClick = { selectedTopMenuItem = TopMenuItem.PRIVACY_SECURITY },
+                                            modifier = Modifier.testTag("error_security_button")
+                                        ) {
+                                            Text("Fix")
+                                        }
+                                    }
                                     TextButton(
                                         onClick = { viewModel.retryLastFailedPrompt() },
                                         modifier = Modifier.testTag("error_retry_button")

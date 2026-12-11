@@ -36,6 +36,13 @@ jobs:
         run: |
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
+      - name: Restore Debug Keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            mkdir -p "$HOME/.android"
+            base64 -d debug.keystore.base64 > "$HOME/.android/debug.keystore"
+          fi
+
       - name: Build Debug APK
         run: |
           chmod +x gradlew

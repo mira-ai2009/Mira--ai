@@ -346,8 +346,15 @@ class MiraAiService(
         val timeoutMs = failoverSettings.requestTimeoutMs.toLong().coerceIn(10_000L, 45_000L)
         var lastException: Exception? = null
         var firstFailedProvider: String? = null
+        var appCheckRejected = false
 
         for ((idx, providerId) in attemptOrder.withIndex()) {
+            if (appCheckRejected && providerId != "cloud_backend_router") {
+                continue
+            }
+            if (providerId == "cloud_backend_router" && appCheckRejected && Firebase.auth.currentUser == null) {
+                continue
+            }
             val hasNextProvider = idx < attemptOrder.lastIndex
             if (providerId == "cloud_backend_router") {
                 val startedAt = System.currentTimeMillis()
@@ -357,7 +364,7 @@ class MiraAiService(
                         prompt = userPrompt,
                         historyMessages = historyMessages,
                         systemInstruction = systemInstruction,
-                        skipInvalidAppCheckHeader = firstFailedProvider != null
+                        skipInvalidAppCheckHeader = appCheckRejected || firstFailedProvider != null
                     )
                     onToolStatus(null)
                     if (backendRes.text.isNotBlank()) {
@@ -385,7 +392,9 @@ class MiraAiService(
                     val category = classifyFailure(e)
                     recordProviderFailure(providerId, category, latency, e.message ?: "Cloud failover error", hasNextProvider)
                     if (firstFailedProvider == null) firstFailedProvider = providerId
-                    lastException = e
+                    if (!appCheckRejected) {
+                        lastException = e
+                    }
                     continue
                 }
             }
@@ -454,14 +463,13 @@ class MiraAiService(
                         category,
                         latency,
                         e.localizedMessage ?: e.javaClass.simpleName,
-                        didFailover = hasNextProvider
+                        didFailover = hasNextProvider && category != FailureCategory.APP_CHECK_INVALID
                     )
                     if (firstFailedProvider == null) firstFailedProvider = providerId
                     lastException = e
 
                     if (category == FailureCategory.APP_CHECK_INVALID) {
-                        // Do not hammer Firebase AI Logic retries when App Check token is invalid;
-                        // proceed directly to authenticated Cloud Backend failover if available.
+                        appCheckRejected = true
                         break
                     }
                     if (category == FailureCategory.RATE_LIMITED || category == FailureCategory.QUOTA_EXHAUSTED) {
@@ -485,12 +493,11 @@ class MiraAiService(
         }
 
         val err = lastException ?: IllegalStateException("No AI provider succeeded.")
-        val cat = classifyFailure(err)
-        if (cat == FailureCategory.APP_CHECK_INVALID) {
+        if (appCheckRejected || classifyFailure(err) == FailureCategory.APP_CHECK_INVALID) {
             throw IllegalStateException(
-                "Firebase App Check token is invalid for this standalone debug build. " +
-                    "To chat immediately: (1) Sign in with Google + deploy Cloud Functions (miraMediaApi) for verified backend failover, " +
-                    "or (2) register your Logcat App Check debug secret in Firebase Console -> App Check."
+                "Firebase App Check token is invalid for this build. " +
+                    "Open More -> Privacy & Security to copy this device's debug token and register it in Firebase Console -> App Check, " +
+                    "or sign in with Google + deploy Cloud Functions (miraMediaApi)."
             )
         }
         throw err

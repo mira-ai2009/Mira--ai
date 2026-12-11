@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
@@ -68,7 +69,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -357,7 +361,11 @@ fun SubFeatureDetailDialog(
         return
     }
 
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val appCheckDiag = remember { AppCheckDiagnostics.status }
+    val localDebugSecret = remember { AppCheckDiagnostics.readLocalDebugSecret(context) }
+    var copiedDebugSecret by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -606,6 +614,41 @@ fun SubFeatureDetailDialog(
                                             color = Color(0xFF8E9EB8),
                                             fontSize = 12.sp
                                         )
+                                        if (appCheckDiag.isDebugBuild && !localDebugSecret.isNullOrBlank()) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = "Device Debug Token:",
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = localDebugSecret,
+                                                color = Color(0xFF00E5FF),
+                                                fontSize = 11.sp
+                                            )
+                                            OutlinedButton(
+                                                onClick = {
+                                                    clipboardManager.setText(AnnotatedString(localDebugSecret))
+                                                    copiedDebugSecret = true
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (copiedDebugSecret) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                                    contentDescription = "Copy debug token",
+                                                    tint = Color(0xFF00E5FF),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (copiedDebugSecret) "Debug Token Copied" else "Copy App Check Debug Token",
+                                                    color = Color.White,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(10.dp))
