@@ -54,6 +54,38 @@ data class GoogleSignInConfigStatus(
     val apkSha256: String?
 )
 
+const val PROVISIONED_WEB_CLIENT_ID = "159986736474-a678ggptvpa78f6qhc57umt579vq3anj.apps.googleusercontent.com"
+
+fun resolveWebClientId(context: Context): String {
+    val appContext = context.applicationContext ?: context
+    // 1. Try R.string.default_web_client_id
+    val fromRes = runCatching { appContext.getString(R.string.default_web_client_id).trim() }.getOrNull()
+    if (!fromRes.isNullOrBlank()) return fromRes
+
+    // 2. Try reflection on com.example.R$string
+    val fromReflection = runCatching {
+        val rClass = Class.forName("com.example.R\$string")
+        val field = rClass.getField("default_web_client_id")
+        val id = field.getInt(null)
+        if (id != 0) appContext.getString(id).trim() else null
+    }.getOrNull()
+    if (!fromReflection.isNullOrBlank()) return fromReflection
+
+    // 3. Try getIdentifier
+    val idFromPkg = runCatching {
+        appContext.resources.getIdentifier("default_web_client_id", "string", "com.example")
+            .takeIf { it != 0 }
+            ?: appContext.resources.getIdentifier("default_web_client_id", "string", appContext.packageName)
+    }.getOrDefault(0)
+    if (idFromPkg != 0) {
+        val fromId = runCatching { appContext.getString(idFromPkg).trim() }.getOrNull()
+        if (!fromId.isNullOrBlank()) return fromId
+    }
+
+    // 4. Return provisioned Web Client ID from google-services.json
+    return PROVISIONED_WEB_CLIENT_ID
+}
+
 object GoogleSignInDiagnostics {
     @Suppress("DEPRECATION")
     fun readApkSigningFingerprints(context: Context): Pair<String?, String?> {
@@ -86,9 +118,7 @@ object GoogleSignInDiagnostics {
         val appContext = context.applicationContext ?: context
         val firebaseReady = FirebaseSafeInit.ensureInitialized(appContext) &&
             FirebaseSafeInit.isDefaultAppInitialized()
-        val rawClientId = runCatching {
-            appContext.getString(R.string.default_web_client_id).trim()
-        }.getOrDefault("")
+        val rawClientId = resolveWebClientId(appContext)
         val webClientConfigured = rawClientId.isNotBlank() &&
             rawClientId.endsWith(".apps.googleusercontent.com")
         val preview = if (rawClientId.isBlank()) {
@@ -196,12 +226,7 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id).trim()
-    } catch (_: Exception) {
-        onUnauthenticated()
-        return
-    }
+    val clientId = resolveWebClientId(context)
     if (clientId.isBlank()) {
         onUnauthenticated()
         return
@@ -264,12 +289,7 @@ fun onGoogleSignInClicked(
         onAuthError("Google Credential Manager is unavailable on this device.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id).trim()
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found.")
-        return
-    }
+    val clientId = resolveWebClientId(context)
     if (clientId.isBlank()) {
         onAuthError("Google Sign-In configuration is blank. Ensure google-services.json is configured.")
         return

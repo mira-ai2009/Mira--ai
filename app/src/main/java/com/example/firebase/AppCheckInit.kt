@@ -85,12 +85,58 @@ object FirebaseSafeInit {
             .build()
     }
 
+    // Provisioned project configuration from google-services.json for com.aistudio.miraai.kx7vqp
+    const val PROVISIONED_APP_ID = "1:159986736474:android:7824a69e60cbeb03996763"
+    const val PROVISIONED_API_KEY = "AIzaSyALPQz7oY8eQda9eJ15LHBIISKGM8ftt0k"
+    const val PROVISIONED_PROJECT_ID = "gen-lang-client-0615091721"
+    const val PROVISIONED_SENDER_ID = "159986736474"
+    const val PROVISIONED_STORAGE_BUCKET = "gen-lang-client-0615091721.firebasestorage.app"
+
     private fun getResourceString(context: Context, name: String): String {
-        val resId = context.resources.getIdentifier(name, "string", context.packageName)
-        if (resId != 0) {
-            return runCatching { context.getString(resId) }.getOrDefault("")
+        // 1. Reflection on com.example.R$string
+        runCatching {
+            val rStringClass = Class.forName("com.example.R\$string")
+            val field = rStringClass.getField(name)
+            val resId = field.getInt(null)
+            if (resId != 0) {
+                val str = context.getString(resId).trim()
+                if (str.isNotEmpty()) return str
+            }
         }
-        return ""
+
+        // 2. Resources getIdentifier with namespace com.example
+        var resId = runCatching {
+            context.resources.getIdentifier(name, "string", "com.example")
+        }.getOrDefault(0)
+
+        // 3. Resources getIdentifier with context.packageName
+        if (resId == 0) {
+            resId = runCatching {
+                context.resources.getIdentifier(name, "string", context.packageName)
+            }.getOrDefault(0)
+        }
+
+        // 4. Resources getIdentifier with entry path
+        if (resId == 0) {
+            resId = runCatching {
+                context.resources.getIdentifier("${context.packageName}:string/$name", null, null)
+            }.getOrDefault(0)
+        }
+
+        if (resId != 0) {
+            val str = runCatching { context.getString(resId).trim() }.getOrDefault("")
+            if (str.isNotEmpty()) return str
+        }
+
+        // 5. Fallback to provisioned project configuration
+        return when (name) {
+            "google_app_id" -> PROVISIONED_APP_ID
+            "google_api_key" -> PROVISIONED_API_KEY
+            "project_id" -> PROVISIONED_PROJECT_ID
+            "gcm_defaultSenderId" -> PROVISIONED_SENDER_ID
+            "google_storage_bucket" -> PROVISIONED_STORAGE_BUCKET
+            else -> ""
+        }
     }
 
     private fun buildOptionsFromCompiledResources(context: Context): FirebaseOptions? {
