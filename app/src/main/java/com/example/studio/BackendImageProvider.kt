@@ -126,7 +126,8 @@ class BackendImageProvider(
 
             val b64 = resultJson["imageBase64"]?.jsonPrimitive?.contentOrNull
                 ?: throw IllegalStateException("Backend response missing imageBase64.")
-            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+                ?: throw IllegalStateException("Backend returned invalid Base64 image data.")
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 ?: throw IllegalStateException("Unable to decode image returned from backend.")
 
@@ -150,9 +151,22 @@ class BackendImageProvider(
     }
 
     private suspend fun encodeImageBase64(uri: Uri): String = withContext(Dispatchers.IO) {
-        val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            ?: throw IllegalStateException("Unable to read source image.")
         val maxDim = 1280
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+        var sampleSize = 1
+        if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+            var w = boundsOpts.outWidth
+            var h = boundsOpts.outHeight
+            while (w / 2 >= maxDim || h / 2 >= maxDim) {
+                w /= 2
+                h /= 2
+                sampleSize *= 2
+            }
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            ?: throw IllegalStateException("Unable to read source image.")
         val scaled = if (raw.width <= maxDim && raw.height <= maxDim) raw else {
             val scale = maxDim.toFloat() / maxOf(raw.width, raw.height).toFloat()
             Bitmap.createScaledBitmap(
@@ -160,11 +174,17 @@ class BackendImageProvider(
                 (raw.width * scale).toInt().coerceAtLeast(1),
                 (raw.height * scale).toInt().coerceAtLeast(1),
                 true
-            )
+            ).also {
+                if (it !== raw) raw.recycle()
+            }
         }
-        ByteArrayOutputStream().use { baos ->
-            scaled.compress(Bitmap.CompressFormat.JPEG, 88, baos)
-            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        try {
+            ByteArrayOutputStream().use { baos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+                Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            }
+        } finally {
+            scaled.recycle()
         }
     }
 }

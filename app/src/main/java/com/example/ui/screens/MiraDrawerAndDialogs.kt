@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -320,7 +320,10 @@ fun MiraSidebarContent(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(filtered, key = { it.id }) { conv ->
+                            itemsIndexed(
+                                filtered,
+                                key = { idx, conv -> "${idx}_${conv.id.ifBlank { "conv" }}" }
+                            ) { _, conv ->
                                 val selected = conv.id == activeConversationId
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
@@ -649,7 +652,10 @@ fun MemoryVaultDialog(
                                 }
                             } else {
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(memoriesState.data, key = { it.id }) { mem ->
+                                    itemsIndexed(
+                                        memoriesState.data,
+                                        key = { idx, mem -> "${idx}_${mem.id.ifBlank { "mem" }}" }
+                                    ) { _, mem ->
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
                                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),

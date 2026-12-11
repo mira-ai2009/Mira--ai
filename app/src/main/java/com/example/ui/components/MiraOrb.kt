@@ -107,10 +107,14 @@ fun MiraOrb(
 
     Canvas(modifier = modifier) {
         val minDim = size.minDimension
+        if (size.width <= 1f || size.height <= 1f || minDim <= 1f) {
+            return@Canvas
+        }
         val center = Offset(size.width / 2f, size.height / 2f)
-        val baseRadius = minDim * 0.30f
+        val baseRadius = (minDim * 0.30f).coerceAtLeast(1f)
         val dynamicBoost = 1f + (smoothLevel * 0.22f)
-        val coreRadius = baseRadius * pulse * dynamicBoost
+        val coreRadius = (baseRadius * pulse * dynamicBoost).coerceAtLeast(1f)
+        val haloRadius = (minDim * 0.50f).coerceAtLeast(1f)
 
         // Outer ambient neural halo
         drawCircle(
@@ -121,15 +125,15 @@ fun MiraOrb(
                     Color.Transparent
                 ),
                 center = center,
-                radius = minDim * 0.50f
+                radius = haloRadius
             ),
-            radius = minDim * 0.50f,
+            radius = haloRadius,
             center = center
         )
 
         // Rotating segmented orbital ring 1
         rotate(degrees = rotationSlow, pivot = center) {
-            val ringRadius = minDim * 0.39f * (1f + smoothLevel * 0.08f)
+            val ringRadius = (minDim * 0.39f * (1f + smoothLevel * 0.08f)).coerceAtLeast(1f)
             drawArc(
                 brush = Brush.sweepGradient(
                     colors = listOf(
@@ -145,13 +149,14 @@ fun MiraOrb(
                 useCenter = false,
                 topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
                 size = androidx.compose.ui.geometry.Size(ringRadius * 2, ringRadius * 2),
-                style = Stroke(width = minDim * 0.025f, cap = StrokeCap.Round)
+                style = Stroke(width = (minDim * 0.025f).coerceAtLeast(1f), cap = StrokeCap.Round)
             )
         }
 
         // Counter-rotating subtle energy ring 2
         rotate(degrees = rotationCounter, pivot = center) {
-            val ringRadius = minDim * 0.44f * (1f + smoothLevel * 0.05f)
+            val ringRadius = (minDim * 0.44f * (1f + smoothLevel * 0.05f)).coerceAtLeast(1f)
+            val ringStroke = (minDim * 0.016f).coerceAtLeast(0.8f)
             drawArc(
                 color = secondary.copy(alpha = 0.55f),
                 startAngle = 40f,
@@ -159,7 +164,7 @@ fun MiraOrb(
                 useCenter = false,
                 topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
                 size = androidx.compose.ui.geometry.Size(ringRadius * 2, ringRadius * 2),
-                style = Stroke(width = minDim * 0.016f, cap = StrokeCap.Round)
+                style = Stroke(width = ringStroke, cap = StrokeCap.Round)
             )
             drawArc(
                 color = tertiary.copy(alpha = 0.50f),
@@ -168,7 +173,7 @@ fun MiraOrb(
                 useCenter = false,
                 topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
                 size = androidx.compose.ui.geometry.Size(ringRadius * 2, ringRadius * 2),
-                style = Stroke(width = minDim * 0.016f, cap = StrokeCap.Round)
+                style = Stroke(width = ringStroke, cap = StrokeCap.Round)
             )
         }
 
@@ -182,7 +187,7 @@ fun MiraOrb(
                     secondary.copy(alpha = 0.20f)
                 ),
                 center = Offset(center.x - coreRadius * 0.20f, center.y - coreRadius * 0.20f),
-                radius = coreRadius * 1.2f
+                radius = (coreRadius * 1.2f).coerceAtLeast(1f)
             ),
             radius = coreRadius,
             center = center

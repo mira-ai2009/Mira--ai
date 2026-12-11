@@ -178,20 +178,43 @@ class FirebaseImageProvider(
     }
 
     private suspend fun loadBoundedBitmap(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            val raw = BitmapFactory.decodeStream(stream) ?: return@withContext null
+        try {
             val maxDim = 1536
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            var sampleSize = 1
+            if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+                var w = boundsOpts.outWidth
+                var h = boundsOpts.outHeight
+                while (w / 2 >= maxDim || h / 2 >= maxDim) {
+                    w /= 2
+                    h /= 2
+                    sampleSize *= 2
+                }
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return@withContext null
             if (raw.width <= maxDim && raw.height <= maxDim) {
                 raw
             } else {
                 val scale = maxDim.toFloat() / maxOf(raw.width, raw.height).toFloat()
-                Bitmap.createScaledBitmap(
+                val scaled = Bitmap.createScaledBitmap(
                     raw,
                     (raw.width * scale).toInt().coerceAtLeast(1),
                     (raw.height * scale).toInt().coerceAtLeast(1),
                     true
                 )
+                if (scaled !== raw) raw.recycle()
+                scaled
             }
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
         }
     }
 

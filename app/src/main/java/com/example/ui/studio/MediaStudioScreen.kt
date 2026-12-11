@@ -32,7 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -293,13 +293,25 @@ fun MediaStudioScreen(
         }
     )
 
+    val safeStudioLaunch: (String, () -> Unit) -> Unit = { fallbackMessage, action ->
+        runCatching { action() }.onFailure { err ->
+            scope.launch {
+                snackbarHostState.showSnackbar("$fallbackMessage: ${err.localizedMessage ?: "Unsupported on this device"}")
+            }
+        }
+    }
+
     val triggerDownload: (StudioDisplayMedia, android.graphics.Bitmap?) -> Unit = { item, bmp ->
         pendingDownloadItem = item to bmp
         val base = "mira_${item.id.take(12)}"
         if (item.mediaType == StudioMediaType.IMAGE) {
-            exportPngLauncher.launch("$base.png")
+            safeStudioLaunch("Unable to open PNG saver") {
+                exportPngLauncher.launch("$base.png")
+            }
         } else {
-            exportMp4Launcher.launch("$base.mp4")
+            safeStudioLaunch("Unable to open MP4 saver") {
+                exportMp4Launcher.launch("$base.mp4")
+            }
         }
     }
 
@@ -455,9 +467,11 @@ fun MediaStudioScreen(
                                     selectedUri = imageSourceUri,
                                     isVideo = false,
                                     onPickClick = {
-                                        imageSourcePicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        safeStudioLaunch("Photo picker unavailable") {
+                                            imageSourcePicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }
                                     },
                                     onClearClick = { viewModel.setImageSourceUri(null) }
                                 )
@@ -627,9 +641,11 @@ fun MediaStudioScreen(
                                     selectedUri = videoSourceImageUri,
                                     isVideo = false,
                                     onPickClick = {
-                                        imageSourcePicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        safeStudioLaunch("Photo picker unavailable") {
+                                            imageSourcePicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }
                                     },
                                     onClearClick = { viewModel.setVideoSourceImageUri(null) }
                                 )
@@ -641,9 +657,11 @@ fun MediaStudioScreen(
                                     selectedUri = videoSourceVideoUri,
                                     isVideo = true,
                                     onPickClick = {
-                                        videoSourcePicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                        )
+                                        safeStudioLaunch("Video picker unavailable") {
+                                            videoSourcePicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                            )
+                                        }
                                     },
                                     onClearClick = { viewModel.setVideoSourceVideoUri(null) }
                                 )
@@ -823,7 +841,10 @@ fun MediaStudioScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
-                                    items(filtered, key = { it.id }) { item ->
+                                    itemsIndexed(
+                                        filtered,
+                                        key = { idx, item -> "${idx}_${item.id.ifBlank { "media" }}" }
+                                    ) { _, item ->
                                         StudioHistoryCard(
                                             item = item,
                                             onPreview = { previewModalItem = item },
@@ -975,10 +996,16 @@ fun MediaStudioScreen(
             },
             onLaunchIntent = { outcome ->
                 pendingSocialPublishItem = null
-                scope.launch {
-                    snackbarHostState.showSnackbar(outcome.statusMessage)
+                runCatching {
+                    context.startActivity(outcome.shareIntent)
+                    scope.launch {
+                        snackbarHostState.showSnackbar(outcome.statusMessage)
+                    }
+                }.onFailure { err ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar("No compatible app found to share: ${err.localizedMessage ?: ""}".trim())
+                    }
                 }
-                context.startActivity(outcome.shareIntent)
             }
         )
     }

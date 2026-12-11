@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -260,16 +260,25 @@ fun MiraMainScreen(
         onResult = { bitmap ->
             if (bitmap != null) {
                 scope.launch {
-                    val file = java.io.File(context.cacheDir, "camera_${System.currentTimeMillis()}.jpg")
-                    file.outputStream().use { out ->
-                        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+                    val uriResult = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dir = java.io.File(context.cacheDir, "camera_photos").apply { mkdirs() }
+                            val file = java.io.File(dir, "camera_${System.currentTimeMillis()}.jpg")
+                            file.outputStream().use { out ->
+                                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+                            }
+                            androidx.core.content.FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                file
+                            )
+                        }
                     }
-                    val uri = androidx.core.content.FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.fileprovider",
-                        file
-                    )
-                    viewModel.attachImage(uri)
+                    uriResult.onSuccess { uri ->
+                        viewModel.attachImage(uri)
+                    }.onFailure { err ->
+                        viewModel.showToast("Camera photo failed: ${err.localizedMessage ?: "Storage error"}")
+                    }
                 }
             }
         }
@@ -279,7 +288,7 @@ fun MiraMainScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                val mime = context.contentResolver.getType(uri)
+                val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
                 viewModel.attachDocument(uri, mime)
             }
         }
@@ -289,7 +298,7 @@ fun MiraMainScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                val mime = context.contentResolver.getType(uri) ?: "audio/mpeg"
+                val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: "audio/mpeg"
                 viewModel.attachDocument(uri, mime)
             }
         }
@@ -353,6 +362,12 @@ fun MiraMainScreen(
         }
     )
 
+    val safeLaunch: (String, () -> Unit) -> Unit = { fallbackMessage, action ->
+        runCatching { action() }.onFailure { err ->
+            viewModel.showToast("$fallbackMessage: ${err.localizedMessage ?: "Unsupported on this device"}")
+        }
+    }
+
     val openVoiceMode: () -> Unit = {
         val hasPerm = ContextCompat.checkSelfPermission(
             context,
@@ -361,7 +376,9 @@ fun MiraMainScreen(
         if (hasPerm) {
             viewModel.setVoiceModeOpen(true)
         } else {
-            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            safeLaunch("Unable to request microphone permission") {
+                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 
@@ -528,7 +545,8 @@ fun MiraMainScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
@@ -578,9 +596,11 @@ fun MiraMainScreen(
                                             text = { Text("Export as TXT") },
                                             onClick = {
                                                 showExportMenu = false
-                                                exportTxtLauncher.launch(
-                                                    ConversationExporter.buildExportFilename(activeTitle, "txt")
-                                                )
+                                                safeLaunch("Unable to open TXT file saver") {
+                                                    exportTxtLauncher.launch(
+                                                        ConversationExporter.buildExportFilename(activeTitle, "txt")
+                                                    )
+                                                }
                                             },
                                             modifier = Modifier.testTag("export_txt_option")
                                         )
@@ -588,9 +608,11 @@ fun MiraMainScreen(
                                             text = { Text("Export as PDF") },
                                             onClick = {
                                                 showExportMenu = false
-                                                exportPdfLauncher.launch(
-                                                    ConversationExporter.buildExportFilename(activeTitle, "pdf")
-                                                )
+                                                safeLaunch("Unable to open PDF file saver") {
+                                                    exportPdfLauncher.launch(
+                                                        ConversationExporter.buildExportFilename(activeTitle, "pdf")
+                                                    )
+                                                }
                                             },
                                             modifier = Modifier.testTag("export_pdf_option")
                                         )
@@ -717,7 +739,10 @@ fun MiraMainScreen(
                                             contentPadding = PaddingValues(vertical = 10.dp),
                                             modifier = Modifier.fillMaxSize()
                                         ) {
-                                            items(state.data, key = { it.id }) { msg ->
+                                            itemsIndexed(
+                                                state.data,
+                                                key = { idx, msg -> "${idx}_${msg.id.ifBlank { "msg" }}" }
+                                            ) { _, msg ->
                                                 ChatMessageBubble(
                                                     message = msg,
                                                     isSpeakingThis = isSpeaking && activeSpokenText == msg.content,
@@ -739,7 +764,10 @@ fun MiraMainScreen(
                                                     )
                                                 }
                                             }
-                                            items(memorySuggestions, key = { it.content }) { candidate ->
+                                            itemsIndexed(
+                                                memorySuggestions,
+                                                key = { idx, candidate -> "${idx}_${candidate.content.hashCode()}" }
+                                            ) { _, candidate ->
                                                 MemorySuggestionCard(
                                                     candidate = candidate,
                                                     onApprove = { viewModel.approveMemorySuggestion(candidate) },
@@ -921,33 +949,43 @@ fun MiraMainScreen(
                             pendingAttachment = pendingAttachment,
                             onClearAttachment = viewModel::clearAttachment,
                             onPickImage = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                safeLaunch("Photo picker unavailable") {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
                             },
                             onPickVideo = {
-                                videoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
+                                safeLaunch("Video picker unavailable") {
+                                    videoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                    )
+                                }
                             },
                             onTakeCameraPhoto = {
-                                cameraLauncher.launch(null)
+                                safeLaunch("Camera unavailable on this device") {
+                                    cameraLauncher.launch(null)
+                                }
                             },
                             onPickDocument = {
-                                docPickerLauncher.launch(
-                                    arrayOf(
-                                        "application/pdf",
-                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                        "text/plain",
-                                        "text/markdown",
-                                        "text/csv",
-                                        "application/json",
-                                        "text/*"
+                                safeLaunch("Document picker unavailable") {
+                                    docPickerLauncher.launch(
+                                        arrayOf(
+                                            "application/pdf",
+                                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                            "text/plain",
+                                            "text/markdown",
+                                            "text/csv",
+                                            "application/json",
+                                            "text/*"
+                                        )
                                     )
-                                )
+                                }
                             },
                             onPickAudio = {
-                                audioPickerLauncher.launch(arrayOf("audio/*"))
+                                safeLaunch("Audio picker unavailable") {
+                                    audioPickerLauncher.launch(arrayOf("audio/*"))
+                                }
                             },
                             onOpenStudio = { showMediaStudio = true },
                             onOpenBrowser = { activeTab = MiraWorkspaceTab.BROWSER },
@@ -1073,7 +1111,9 @@ fun MiraMainScreen(
             onExportTxt = {
                 val hasMsgs = (messagesState as? UiState.Success)?.data?.isNotEmpty() == true
                 if (hasMsgs) {
-                    exportTxtLauncher.launch(ConversationExporter.buildExportFilename(activeTitle, "txt"))
+                    safeLaunch("Unable to open TXT file saver") {
+                        exportTxtLauncher.launch(ConversationExporter.buildExportFilename(activeTitle, "txt"))
+                    }
                 } else {
                     viewModel.showToast("Start a conversation before exporting.")
                 }
@@ -1081,7 +1121,9 @@ fun MiraMainScreen(
             onExportPdf = {
                 val hasMsgs = (messagesState as? UiState.Success)?.data?.isNotEmpty() == true
                 if (hasMsgs) {
-                    exportPdfLauncher.launch(ConversationExporter.buildExportFilename(activeTitle, "pdf"))
+                    safeLaunch("Unable to open PDF file saver") {
+                        exportPdfLauncher.launch(ConversationExporter.buildExportFilename(activeTitle, "pdf"))
+                    }
                 } else {
                     viewModel.showToast("Start a conversation before exporting.")
                 }

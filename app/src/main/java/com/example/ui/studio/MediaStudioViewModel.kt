@@ -714,4 +714,10 @@ class MediaStudioViewModel(
             currentUserId = currentUserId
         )
     }
+
+    override fun onCleared() {
+        super.onCleared()
+        activeJob?.cancel()
+        networkMonitor.release()
+    }
 }

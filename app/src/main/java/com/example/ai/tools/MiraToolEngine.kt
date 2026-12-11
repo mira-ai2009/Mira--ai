@@ -330,73 +330,99 @@ class MiraToolEngine(private val context: Context) {
         }.getOrDefault("")
     }
 
+    private fun readStreamCapped(uri: Uri, maxBytes: Int): ByteArray? {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(16_384)
+                var total = 0
+                while (total < maxBytes) {
+                    val toRead = minOf(chunk.size, maxBytes - total)
+                    val read = stream.read(chunk, 0, toRead)
+                    if (read <= 0) break
+                    buffer.write(chunk, 0, read)
+                    total += read
+                }
+                buffer.toByteArray()
+            }
+        }.getOrNull()
+    }
+
     suspend fun loadAttachment(uriString: String, displayName: String, mimeType: String, isImage: Boolean): LoadedAttachmentPayload? =
         withContext(Dispatchers.IO) {
-            val uri = Uri.parse(uriString)
-            val resolver = context.contentResolver
-            if (isImage) {
-                val bitmap = resolver.openInputStream(uri)?.use { stream ->
-                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    val rawBytes = stream.readBytes()
-                    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, options)
+            try {
+                val uri = Uri.parse(uriString)
+                val resolver = context.contentResolver
+                if (isImage) {
+                    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    val decodedBounds = runCatching {
+                        resolver.openInputStream(uri)?.use { stream ->
+                            BitmapFactory.decodeStream(stream, null, boundsOpts)
+                            boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0
+                        }
+                    }.getOrDefault(false)
+
                     val maxDim = 1536
                     var sampleSize = 1
-                    while (options.outWidth / sampleSize > maxDim || options.outHeight / sampleSize > maxDim) {
-                        sampleSize *= 2
+                    if (decodedBounds == true) {
+                        while (boundsOpts.outWidth / sampleSize > maxDim || boundsOpts.outHeight / sampleSize > maxDim) {
+                            sampleSize *= 2
+                        }
                     }
                     val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
-                } ?: return@withContext null
-                return@withContext LoadedAttachmentPayload.ImagePayload(bitmap, displayName)
-            }
-
-            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
-            val cappedBytes = if (bytes.size > 15 * 1024 * 1024) {
-                bytes.copyOf(15 * 1024 * 1024)
-            } else {
-                bytes
-            }
-            val lowerName = displayName.lowercase(Locale.US)
-            val isDocx = mimeType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
-                lowerName.endsWith(".docx")
-
-            if (isDocx) {
-                val extracted = extractDocxText(cappedBytes).ifBlank {
-                    "Could not extract readable text from DOCX file '$displayName'."
+                    val bitmap = resolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, decodeOpts)
+                    } ?: return@withContext null
+                    return@withContext LoadedAttachmentPayload.ImagePayload(bitmap, displayName)
                 }
-                return@withContext LoadedAttachmentPayload.TextDocumentPayload(
-                    textContent = extracted.take(80_000),
-                    displayName = displayName
-                )
-            }
 
-            val isTextLike = mimeType.startsWith("text/") ||
-                mimeType == "application/json" ||
-                lowerName.endsWith(".txt") ||
-                lowerName.endsWith(".md") ||
-                lowerName.endsWith(".csv") ||
-                lowerName.endsWith(".json") ||
-                lowerName.endsWith(".kt") ||
-                lowerName.endsWith(".java") ||
-                lowerName.endsWith(".py") ||
-                lowerName.endsWith(".js") ||
-                lowerName.endsWith(".ts") ||
-                lowerName.endsWith(".xml") ||
-                lowerName.endsWith(".html") ||
-                lowerName.endsWith(".log") ||
-                lowerName.endsWith(".yaml") ||
-                lowerName.endsWith(".yml")
+                val cappedBytes = readStreamCapped(uri, 15 * 1024 * 1024) ?: return@withContext null
+                val lowerName = displayName.lowercase(Locale.US)
+                val isDocx = mimeType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+                    lowerName.endsWith(".docx")
 
-            if (isTextLike) {
-                val text = cappedBytes.decodeToString().take(80_000)
-                LoadedAttachmentPayload.TextDocumentPayload(text, displayName)
-            } else {
-                val resolvedMime = if (mimeType.isBlank() || mimeType == "application/octet-stream") {
-                    "application/pdf"
+                if (isDocx) {
+                    val extracted = extractDocxText(cappedBytes).ifBlank {
+                        "Could not extract readable text from DOCX file '$displayName'."
+                    }
+                    return@withContext LoadedAttachmentPayload.TextDocumentPayload(
+                        textContent = extracted.take(80_000),
+                        displayName = displayName
+                    )
+                }
+
+                val isTextLike = mimeType.startsWith("text/") ||
+                    mimeType == "application/json" ||
+                    lowerName.endsWith(".txt") ||
+                    lowerName.endsWith(".md") ||
+                    lowerName.endsWith(".csv") ||
+                    lowerName.endsWith(".json") ||
+                    lowerName.endsWith(".kt") ||
+                    lowerName.endsWith(".java") ||
+                    lowerName.endsWith(".py") ||
+                    lowerName.endsWith(".js") ||
+                    lowerName.endsWith(".ts") ||
+                    lowerName.endsWith(".xml") ||
+                    lowerName.endsWith(".html") ||
+                    lowerName.endsWith(".log") ||
+                    lowerName.endsWith(".yaml") ||
+                    lowerName.endsWith(".yml")
+
+                if (isTextLike) {
+                    val text = cappedBytes.decodeToString().take(80_000)
+                    LoadedAttachmentPayload.TextDocumentPayload(text, displayName)
                 } else {
-                    mimeType
+                    val resolvedMime = if (mimeType.isBlank() || mimeType == "application/octet-stream") {
+                        "application/pdf"
+                    } else {
+                        mimeType
+                    }
+                    LoadedAttachmentPayload.BinaryDocumentPayload(cappedBytes, resolvedMime, displayName)
                 }
-                LoadedAttachmentPayload.BinaryDocumentPayload(cappedBytes, resolvedMime, displayName)
+            } catch (_: OutOfMemoryError) {
+                null
+            } catch (_: Exception) {
+                null
             }
         }
 

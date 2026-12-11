@@ -128,35 +128,43 @@ private fun playSoftSendChime() {
             val wave = sin(2.0 * PI * freq * t) * 0.65 + sin(2.0 * PI * (freq * 1.5) * t) * 0.15
             samples[i] = (wave * envelope * 2600.0).toInt().coerceIn(-32767, 32767).toShort()
         }
-        val minBuf = AudioTrack.getMinBufferSize(
+        val sysMinBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(samples.size * 2)
+        )
+        if (sysMinBuf <= 0) return@runCatching
+        val minBuf = sysMinBuf.coerceAtLeast(samples.size * 2)
 
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(minBuf)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
+        var track: AudioTrack? = null
+        try {
+            track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBuf)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
 
-        track.write(samples, 0, samples.size)
-        track.play()
-        Thread.sleep(durationMs.toLong() + 40L)
-        track.stop()
-        track.release()
+            if (track.state == AudioTrack.STATE_INITIALIZED) {
+                track.write(samples, 0, samples.size)
+                track.play()
+                Thread.sleep(durationMs.toLong() + 40L)
+            }
+        } finally {
+            runCatching { track?.stop() }
+            runCatching { track?.release() }
+        }
     }
 }
 
@@ -734,7 +742,7 @@ fun MiraComposerBar(
     )
 
     val triggerSend = {
-        soundScope.launch(Dispatchers.Default) {
+        soundScope.launch(Dispatchers.IO) {
             playSoftSendChime()
         }
         onSendClick()

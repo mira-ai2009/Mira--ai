@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1020,7 +1021,7 @@ fun AppSettingsDialog(
                         Text("Live Provider Health & Usage", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
                     }
 
-                    items(providerStatuses, key = { it.id }) { status ->
+                    itemsIndexed(providerStatuses, key = { idx, s -> "${idx}_${s.id}" }) { _, status ->
                         val badgeColor = when (status.state) {
                             AiProviderHealthState.HEALTHY -> Color(0xFF00E676)
                             AiProviderHealthState.STANDBY -> Color(0xFF00B0FF)
@@ -1153,7 +1154,10 @@ fun AppSettingsDialog(
                         item {
                             Text("Recent Failover & Error Logs", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
                         }
-                        items(errorLogs.take(8)) { log ->
+                        itemsIndexed(
+                            errorLogs.take(8),
+                            key = { idx, log -> "${idx}_${log.timestampMs}_${log.providerId}_${log.errorCode}" }
+                        ) { _, log ->
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = Color(0xFF0A1228),

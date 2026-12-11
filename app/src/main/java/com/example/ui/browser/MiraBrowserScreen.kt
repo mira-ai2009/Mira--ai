@@ -12,7 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -60,12 +60,13 @@ fun MiraBrowserScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var isShowingHome by remember { mutableStateOf(true) }
-    var currentUrl by remember { mutableStateOf("https://www.google.com") }
+    var loadedUrl by remember { mutableStateOf("https://www.google.com") }
     var urlInput by remember { mutableStateOf("") }
     var googleSearchInput by remember { mutableStateOf("") }
     var pageProgress by remember { mutableIntStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
+    var webViewError by remember { mutableStateOf<String?>(null) }
 
     var bookmarks by remember {
         mutableStateOf(
@@ -83,6 +84,16 @@ fun MiraBrowserScreen(
     var showDownloadsSheet by remember { mutableStateOf(false) }
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                webViewInstance?.stopLoading()
+                webViewInstance?.destroy()
+            }
+            webViewInstance = null
+        }
+    }
+
     val navigateToUrl: (String) -> Unit = { query ->
         val trimmed = query.trim()
         val target = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
@@ -92,7 +103,8 @@ fun MiraBrowserScreen(
         } else {
             "https://www.google.com/search?q=" + URLEncoder.encode(trimmed, "UTF-8")
         }
-        currentUrl = target
+        webViewError = null
+        loadedUrl = target
         urlInput = target
         isShowingHome = false
         webViewInstance?.loadUrl(target)
@@ -214,11 +226,8 @@ fun MiraBrowserScreen(
                     )
 
                     OutlinedTextField(
-                        value = if (isShowingHome) urlInput else currentUrl,
-                        onValueChange = {
-                            urlInput = it
-                            if (!isShowingHome) currentUrl = it
-                        },
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
                         placeholder = {
                             Text(
                                 "Search or enter URL",
@@ -460,50 +469,105 @@ fun MiraBrowserScreen(
                                 )
                         )
                     }
+                } else if (webViewError != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = Color(0xFFFFB300),
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Unable to start built-in WebView",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = webViewError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF8E9EB8)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { webViewError = null }
+                            ) {
+                                Text("Retry", color = Color.White)
+                            }
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(loadedUrl)))
+                                    }
+                                }
+                            ) {
+                                Text("Open External")
+                            }
+                        }
+                    }
                 } else {
                     // Full WebView rendering web page
                     AndroidView(
                         factory = { ctx ->
-                            WebView(ctx).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.loadWithOverviewMode = true
-                                settings.useWideViewPort = true
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                        val url = request?.url?.toString().orEmpty()
-                                        if (url.startsWith("http://") || url.startsWith("https://")) {
-                                            return false
+                            runCatching {
+                                WebView(ctx).apply {
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.loadWithOverviewMode = true
+                                    settings.useWideViewPort = true
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                            val url = request?.url?.toString().orEmpty()
+                                            if (url.startsWith("http://") || url.startsWith("https://")) {
+                                                return false
+                                            }
+                                            runCatching {
+                                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                            return true
                                         }
-                                        runCatching {
-                                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                        }
-                                        return true
-                                    }
 
-                                    override fun onPageFinished(view: WebView?, url: String?) {
-                                        super.onPageFinished(view, url)
-                                        if (url != null) {
-                                            currentUrl = url
-                                            urlInput = url
-                                            canGoBack = view?.canGoBack() == true
-                                            canGoForward = view?.canGoForward() == true
+                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                            super.onPageFinished(view, url)
+                                            if (url != null) {
+                                                loadedUrl = url
+                                                urlInput = url
+                                                canGoBack = view?.canGoBack() == true
+                                                canGoForward = view?.canGoForward() == true
+                                            }
                                         }
                                     }
-                                }
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                        super.onProgressChanged(view, newProgress)
-                                        pageProgress = newProgress
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                            super.onProgressChanged(view, newProgress)
+                                            pageProgress = newProgress
+                                        }
                                     }
+                                    loadUrl(loadedUrl)
+                                    webViewInstance = this
                                 }
-                                loadUrl(currentUrl)
-                                webViewInstance = this
+                            }.getOrElse { err ->
+                                webViewError = err.localizedMessage ?: "Android System WebView is unavailable."
+                                android.widget.FrameLayout(ctx)
                             }
                         },
-                        update = { webView ->
-                            if (webView.url != currentUrl) {
-                                webView.loadUrl(currentUrl)
+                        onRelease = { view ->
+                            if (view is WebView) {
+                                runCatching {
+                                    view.stopLoading()
+                                    view.destroy()
+                                }
+                                if (webViewInstance === view) {
+                                    webViewInstance = null
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxSize()
@@ -601,7 +665,7 @@ fun MiraBrowserScreen(
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(bookmarks) { b ->
+                        itemsIndexed(bookmarks, key = { idx, b -> "${idx}_${b.url}" }) { _, b ->
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = Color(0xFF0C1635),

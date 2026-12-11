@@ -3,4 +3,7 @@
     <cache-path
         name="studio_media"
         path="mira_studio/" />
+    <cache-path
+        name="camera_photos"
+        path="camera_photos/" />
 </paths>
