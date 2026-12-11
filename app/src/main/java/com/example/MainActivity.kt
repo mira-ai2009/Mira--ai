@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,21 +21,21 @@ import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
 import com.example.data.model.ThemeMode
 import com.example.data.preferences.LocalPreferencesDataStore
+import com.example.firebase.FirebaseSafeInit
 import com.example.firebase.configureAppCheck
 import com.example.ui.screens.MiraMainScreen
 import com.example.ui.screens.WelcomeScreen
 import com.example.ui.theme.MiraTheme
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.flow.flowOf
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Configure App Check with launch intent before any UI, ViewModels, or Firebase operations
-        configureAppCheck(this, intent)
-
         enableEdgeToEdge()
+
+        // Configure App Check idempotently with launch intent before any UI, ViewModels, or Firebase operations
+        configureAppCheck(applicationContext, intent)
 
         setContent {
             val context = LocalContext.current
@@ -46,19 +47,28 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        configureAppCheck(applicationContext, intent)
+    }
 }
 
 @Composable
 private fun MiraRootNavigation(localPrefs: LocalPreferencesDataStore) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-    val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
+    val auth = remember(context) { FirebaseSafeInit.safeAuth(context) }
+    val authFlow = remember(auth) { auth?.authStateFlow() ?: flowOf<FirebaseUser?>(null) }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = auth?.currentUser)
     var hasEnteredApp by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        if (auth.currentUser == null) {
+    LaunchedEffect(auth, credentialManager) {
+        if (auth != null && auth.currentUser == null && credentialManager != null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,

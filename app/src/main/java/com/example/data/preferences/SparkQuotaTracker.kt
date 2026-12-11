@@ -1,21 +1,32 @@
 package com.example.data.preferences
 
 import android.content.Context
+import android.util.Log
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
-private val Context.quotaDataStore: DataStore<Preferences> by preferencesDataStore(name = "mira_spark_quota")
+private const val TAG = "SparkQuotaTracker"
+
+private val Context.quotaDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "mira_spark_quota",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 data class SparkQuotaState(
     val dateKey: String = todayKey(),
@@ -48,7 +59,8 @@ sealed interface QuotaCheckResult {
     data class DailyLimitReached(val limit: Int, val reason: String) : QuotaCheckResult
 }
 
-class SparkQuotaTracker(private val context: Context) {
+class SparkQuotaTracker(context: Context) {
+    private val appContext = context.applicationContext ?: context
     private val dateKeyPref = stringPreferencesKey("quota_date_key")
     private val requestsTodayPref = intPreferencesKey("quota_requests_today")
     private val dailyLimitPref = intPreferencesKey("quota_daily_limit")
@@ -56,7 +68,17 @@ class SparkQuotaTracker(private val context: Context) {
     private val lastRequestMsPref = longPreferencesKey("quota_last_request_ms")
     private val cloudExceededNotePref = stringPreferencesKey("quota_cloud_exceeded_note")
 
-    val quotaState: Flow<SparkQuotaState> = context.quotaDataStore.data.map { prefs ->
+    private val safeDataFlow: Flow<Preferences> = appContext.quotaDataStore.data
+        .catch { err ->
+            if (err is IOException || err is CorruptionException) {
+                Log.w(TAG, "Recovered from quota DataStore read error: ${err.message}")
+                emit(emptyPreferences())
+            } else {
+                throw err
+            }
+        }
+
+    val quotaState: Flow<SparkQuotaState> = safeDataFlow.map { prefs ->
         val today = SparkQuotaState.todayKey()
         val storedDate = prefs[dateKeyPref] ?: today
         val isSameDay = storedDate == today
@@ -73,7 +95,7 @@ class SparkQuotaTracker(private val context: Context) {
     suspend fun checkCanMakeAiRequest(): QuotaCheckResult {
         val today = SparkQuotaState.todayKey()
         val nowMs = System.currentTimeMillis()
-        val prefs = context.quotaDataStore.data.first()
+        val prefs = safeDataFlow.first()
         val storedDate = prefs[dateKeyPref] ?: today
         val isSameDay = storedDate == today
         val count = if (isSameDay) prefs[requestsTodayPref] ?: 0 else 0
@@ -103,35 +125,43 @@ class SparkQuotaTracker(private val context: Context) {
     suspend fun recordAiRequest() {
         val today = SparkQuotaState.todayKey()
         val nowMs = System.currentTimeMillis()
-        context.quotaDataStore.edit { prefs ->
-            val storedDate = prefs[dateKeyPref] ?: today
-            val current = if (storedDate == today) (prefs[requestsTodayPref] ?: 0) else 0
-            val storageBytes = if (storedDate == today) (prefs[storageBytesTodayPref] ?: 0L) else 0L
-            prefs[dateKeyPref] = today
-            prefs[requestsTodayPref] = current + 1
-            prefs[storageBytesTodayPref] = storageBytes
-            prefs[lastRequestMsPref] = nowMs
+        runCatching {
+            appContext.quotaDataStore.edit { prefs ->
+                val storedDate = prefs[dateKeyPref] ?: today
+                val current = if (storedDate == today) (prefs[requestsTodayPref] ?: 0) else 0
+                val storageBytes = if (storedDate == today) (prefs[storageBytesTodayPref] ?: 0L) else 0L
+                prefs[dateKeyPref] = today
+                prefs[requestsTodayPref] = current + 1
+                prefs[storageBytesTodayPref] = storageBytes
+                prefs[lastRequestMsPref] = nowMs
+            }
         }
     }
 
     suspend fun recordCloudQuotaExceeded(message: String) {
         val today = SparkQuotaState.todayKey()
-        context.quotaDataStore.edit { prefs ->
-            prefs[dateKeyPref] = today
-            prefs[cloudExceededNotePref] = message.take(200)
+        runCatching {
+            appContext.quotaDataStore.edit { prefs ->
+                prefs[dateKeyPref] = today
+                prefs[cloudExceededNotePref] = message.take(200)
+            }
         }
     }
 
     suspend fun clearCloudQuotaNote() {
-        context.quotaDataStore.edit { prefs ->
-            prefs.remove(cloudExceededNotePref)
+        runCatching {
+            appContext.quotaDataStore.edit { prefs ->
+                prefs.remove(cloudExceededNotePref)
+            }
         }
     }
 
     suspend fun setDailyLimit(limit: Int) {
         val bounded = limit.coerceIn(SparkQuotaState.MIN_DAILY_AI_LIMIT, SparkQuotaState.MAX_DAILY_AI_LIMIT)
-        context.quotaDataStore.edit { prefs ->
-            prefs[dailyLimitPref] = bounded
+        runCatching {
+            appContext.quotaDataStore.edit { prefs ->
+                prefs[dailyLimitPref] = bounded
+            }
         }
     }
 
@@ -143,13 +173,15 @@ class SparkQuotaTracker(private val context: Context) {
 
     suspend fun recordStorageUpload(bytes: Long) {
         val today = SparkQuotaState.todayKey()
-        context.quotaDataStore.edit { prefs ->
-            val storedDate = prefs[dateKeyPref] ?: today
-            val existingBytes = if (storedDate == today) (prefs[storageBytesTodayPref] ?: 0L) else 0L
-            val existingReqs = if (storedDate == today) (prefs[requestsTodayPref] ?: 0) else 0
-            prefs[dateKeyPref] = today
-            prefs[requestsTodayPref] = existingReqs
-            prefs[storageBytesTodayPref] = existingBytes + bytes
+        runCatching {
+            appContext.quotaDataStore.edit { prefs ->
+                val storedDate = prefs[dateKeyPref] ?: today
+                val existingBytes = if (storedDate == today) (prefs[storageBytesTodayPref] ?: 0L) else 0L
+                val existingReqs = if (storedDate == today) (prefs[requestsTodayPref] ?: 0) else 0
+                prefs[dateKeyPref] = today
+                prefs[requestsTodayPref] = existingReqs
+                prefs[storageBytesTodayPref] = existingBytes + bytes
+            }
         }
     }
 }

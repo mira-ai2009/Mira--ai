@@ -2,9 +2,7 @@ package com.example.studio
 
 import android.content.Context
 import com.example.R
-import com.google.firebase.Firebase
-import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.auth.auth
+import com.example.firebase.FirebaseSafeInit
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
@@ -30,7 +28,7 @@ class BackendMediaConfig(
         .build()
 ) {
     val projectId: String by lazy {
-        context.getString(R.string.project_id).trim()
+        runCatching { context.getString(R.string.project_id).trim() }.getOrDefault("")
     }
 
     val baseUrl: String by lazy {
@@ -42,13 +40,20 @@ class BackendMediaConfig(
     suspend fun fetchAuthHeaders(): Map<String, String> {
         val headers = LinkedHashMap<String, String>()
         runCatching {
-            val appCheckToken = FirebaseAppCheck.getInstance().getAppCheckToken(false).await().token
-            if (appCheckToken.isNotBlank()) {
+            val appCheckToken = FirebaseSafeInit.safeAppCheck(context)
+                ?.getAppCheckToken(false)
+                ?.await()
+                ?.token
+            if (!appCheckToken.isNullOrBlank()) {
                 headers["X-Firebase-AppCheck"] = appCheckToken
             }
         }
         runCatching {
-            val idToken = Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
+            val idToken = FirebaseSafeInit.safeAuth(context)
+                ?.currentUser
+                ?.getIdToken(false)
+                ?.await()
+                ?.token
             if (!idToken.isNullOrBlank()) {
                 headers["Authorization"] = "Bearer $idToken"
             }

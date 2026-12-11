@@ -7,10 +7,9 @@ import com.example.data.model.Conversation
 import com.example.data.model.StudioMediaItem
 import com.example.data.model.UserMemory
 import com.example.data.model.UserProfile
-import com.google.firebase.Firebase
+import com.example.firebase.FirebaseSafeInit
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -25,23 +24,34 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 class MiraFirestoreRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth? = FirebaseSafeInit.safeAuth()
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        FirebaseSafeInit.safeFirestore(
+            context.applicationContext,
+            runCatching { context.applicationContext.getString(R.string.firestore_database_id) }.getOrDefault("")
+        ),
+        FirebaseSafeInit.safeAuth(context.applicationContext)
     )
 
+    private fun requireDb(): FirebaseFirestore {
+        return db ?: throw IllegalStateException("Cloud database is not initialized on this device.")
+    }
+
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        val database = db
+        if (database == null) {
+            emit(null)
+            return@flow
+        }
         val path = "users/$userId"
-        db.collection("users").document(userId)
+        database.collection("users").document(userId)
             .snapshots()
             .map { snapshot ->
                 if (snapshot.exists()) {
@@ -63,9 +73,10 @@ class MiraFirestoreRepository(
     suspend fun ensureUserProfile(userId: String, displayName: String): Result<Unit> {
         val path = "users/$userId"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
-            val docRef = db.collection("users").document(uid)
+            val docRef = database.collection("users").document(uid)
             val existing = docRef.get().await()
             if (!existing.exists()) {
                 val safeName = displayName.trim().ifBlank { "Explorer" }.take(80)
@@ -100,6 +111,7 @@ class MiraFirestoreRepository(
     ): Result<Unit> {
         val path = "users/$userId"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
             val safeName = displayName.trim().ifBlank { "Explorer" }.take(80)
@@ -109,7 +121,7 @@ class MiraFirestoreRepository(
             val safeTone = assistantTone.takeIf {
                 it in setOf("balanced", "concise", "detailed", "creative")
             } ?: "balanced"
-            db.collection("users").document(uid).update(
+            database.collection("users").document(uid).update(
                 mapOf(
                     "displayName" to safeName,
                     "preferredLanguage" to safeLang,
@@ -129,8 +141,13 @@ class MiraFirestoreRepository(
     }
 
     fun observeConversations(userId: String): Flow<List<Conversation>> = flow {
+        val database = db
+        if (database == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$userId/conversations"
-        db.collection("users").document(userId).collection("conversations")
+        database.collection("users").document(userId).collection("conversations")
             .orderBy("updatedAt", Query.Direction.DESCENDING)
             .snapshots()
             .map { snapshot ->
@@ -154,9 +171,10 @@ class MiraFirestoreRepository(
     ): Result<String> {
         var path = "users/$userId/conversations"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
-            val docRef = db.collection("users").document(uid)
+            val docRef = database.collection("users").document(uid)
                 .collection("conversations").document()
             path = docRef.path
             val safeTitle = title.trim().ifBlank { "New Conversation" }.take(120)
@@ -191,6 +209,7 @@ class MiraFirestoreRepository(
     ): Result<Unit> {
         val path = "users/$userId/conversations/$conversationId"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
             require(conversationId.isNotBlank()) { "Conversation ID cannot be blank" }
@@ -203,7 +222,7 @@ class MiraFirestoreRepository(
             if (!title.isNullOrBlank()) {
                 updates["title"] = title.trim().take(120)
             }
-            db.collection("users").document(uid)
+            database.collection("users").document(uid)
                 .collection("conversations").document(conversationId)
                 .update(updates)
                 .await()
@@ -219,15 +238,16 @@ class MiraFirestoreRepository(
     suspend fun deleteConversation(userId: String, conversationId: String): Result<Unit> {
         val path = "users/$userId/conversations/$conversationId"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
             require(conversationId.isNotBlank()) { "Conversation ID cannot be blank" }
-            val convRef = db.collection("users").document(uid)
+            val convRef = database.collection("users").document(uid)
                 .collection("conversations").document(conversationId)
             val messagesSnap = convRef.collection("messages").get().await()
             val chunks = messagesSnap.documents.chunked(400)
             for (chunk in chunks) {
-                val batch = db.batch()
+                val batch = database.batch()
                 for (doc in chunk) {
                     batch.delete(doc.reference)
                 }
@@ -244,8 +264,13 @@ class MiraFirestoreRepository(
     }
 
     fun observeMessages(userId: String, conversationId: String): Flow<List<ChatMessage>> = flow {
+        val database = db
+        if (database == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$userId/conversations/$conversationId/messages"
-        db.collection("users").document(userId)
+        database.collection("users").document(userId)
             .collection("conversations").document(conversationId)
             .collection("messages")
             .orderBy("createdAt", Query.Direction.ASCENDING)
@@ -274,6 +299,7 @@ class MiraFirestoreRepository(
     ): Result<Unit> {
         var path = "users/$userId/conversations/$conversationId/messages"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
             require(conversationId.isNotBlank()) { "Conversation ID cannot be blank" }
@@ -285,7 +311,7 @@ class MiraFirestoreRepository(
             val safeAttachmentName = attachmentName?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
             val safeTools = toolsUsed.map { it.trim().take(64) }.filter { it.isNotEmpty() }.take(10)
 
-            val docRef = db.collection("users").document(uid)
+            val docRef = database.collection("users").document(uid)
                 .collection("conversations").document(conversationId)
                 .collection("messages").document()
             path = docRef.path
@@ -313,8 +339,13 @@ class MiraFirestoreRepository(
     }
 
     fun observeMemories(userId: String): Flow<List<UserMemory>> = flow {
+        val database = db
+        if (database == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$userId/memories"
-        db.collection("users").document(userId).collection("memories")
+        database.collection("users").document(userId).collection("memories")
             .orderBy("updatedAt", Query.Direction.DESCENDING)
             .snapshots()
             .map { snapshot ->
@@ -338,6 +369,7 @@ class MiraFirestoreRepository(
     ): Result<Unit> {
         var path = "users/$userId/memories"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
             val safeContent = content.trim().take(500)
@@ -347,7 +379,7 @@ class MiraFirestoreRepository(
             } ?: "preference"
             val safeSource = source.takeIf { it in setOf("user_approved", "manual") } ?: "user_approved"
 
-            val docRef = db.collection("users").document(uid)
+            val docRef = database.collection("users").document(uid)
                 .collection("memories").document()
             path = docRef.path
 
@@ -372,10 +404,11 @@ class MiraFirestoreRepository(
     suspend fun deleteMemory(userId: String, memoryId: String): Result<Unit> {
         val path = "users/$userId/memories/$memoryId"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
             require(memoryId.isNotBlank()) { "Memory ID cannot be blank" }
-            db.collection("users").document(uid)
+            database.collection("users").document(uid)
                 .collection("memories").document(memoryId)
                 .delete()
                 .await()
@@ -389,8 +422,13 @@ class MiraFirestoreRepository(
     }
 
     fun observeStudioMedia(userId: String): Flow<List<StudioMediaItem>> = flow {
+        val database = db
+        if (database == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$userId/studioMedia"
-        db.collection("users").document(userId).collection("studioMedia")
+        database.collection("users").document(userId).collection("studioMedia")
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .snapshots()
             .map { snapshot ->
@@ -425,6 +463,7 @@ class MiraFirestoreRepository(
         val safeId = mediaId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128).ifBlank { "media_item" }
         val path = "users/$userId/studioMedia/$safeId"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
 
@@ -464,7 +503,7 @@ class MiraFirestoreRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
             val cleanPayload = rawPayload.filterValues { it != null }
-            db.collection("users").document(uid)
+            database.collection("users").document(uid)
                 .collection("studioMedia").document(safeId)
                 .set(cleanPayload)
                 .await()
@@ -480,10 +519,11 @@ class MiraFirestoreRepository(
     suspend fun deleteStudioMedia(userId: String, mediaId: String): Result<Unit> {
         val path = "users/$userId/studioMedia/$mediaId"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
             require(mediaId.isNotBlank()) { "Media ID cannot be blank" }
-            db.collection("users").document(uid)
+            database.collection("users").document(uid)
                 .collection("studioMedia").document(mediaId)
                 .delete()
                 .await()
@@ -509,6 +549,7 @@ class MiraFirestoreRepository(
         val safeMediaId = mediaId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128).ifBlank { "media_item" }
         var path = "users/$userId/socialApprovals"
         return try {
+            val database = requireDb()
             val uid = requireUserId()
             check(uid == userId) { "Authenticated user mismatch." }
             val safeMediaType = if (mediaType == "video") "video" else "image"
@@ -517,7 +558,7 @@ class MiraFirestoreRepository(
             } ?: "android_share"
             val safeCaption = caption.trim().ifBlank { "Created with MIRA AI" }.take(2200)
 
-            val docRef = db.collection("users").document(uid)
+            val docRef = database.collection("users").document(uid)
                 .collection("socialApprovals").document()
             path = docRef.path
 
@@ -554,7 +595,7 @@ class MiraFirestoreRepository(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) return
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+        if (exceptionToLog != null && auth?.currentUser?.uid == expectedUid) {
             handleFirestoreError(exceptionToLog, operationType, path)
         }
     }

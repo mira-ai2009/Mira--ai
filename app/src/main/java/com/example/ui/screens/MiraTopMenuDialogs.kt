@@ -86,7 +86,9 @@ import com.example.ai.AiProviderHealthState
 import com.example.ai.AiProviderStatus
 import com.example.ai.VoiceSettingsPrefs
 import com.example.data.model.ThemeMode
+import com.example.diagnostics.CrashDiagnostics
 import com.example.firebase.AppCheckDiagnostics
+import com.example.firebase.FirebaseSafeInit
 import com.example.ui.components.MiraOrb
 import com.example.ui.components.MiraOrbState
 import com.example.ui.theme.SpaceGroteskFontFamily
@@ -367,6 +369,8 @@ fun SubFeatureDetailDialog(
     val appCheckDiag = remember { AppCheckDiagnostics.status }
     val localDebugSecret = remember { AppCheckDiagnostics.readLocalDebugSecret(context) }
     var copiedDebugSecret by remember { mutableStateOf(false) }
+    var lastCrashReport by remember { mutableStateOf(CrashDiagnostics.readLastCrashReport(context)) }
+    var copiedCrashReport by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -648,6 +652,73 @@ fun SubFeatureDetailDialog(
                                                     color = Color.White,
                                                     fontSize = 12.sp
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color(0xFF0C1635),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (lastCrashReport != null) Color(0xFFFF5252).copy(alpha = 0.55f) else Color(0xFF1F3266)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = "Startup & Crash Diagnostics",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Firebase Init: ${if (FirebaseSafeInit.isDefaultAppInitialized()) "Ready" else (FirebaseSafeInit.initializationError ?: "Unavailable")}",
+                                            color = Color(0xFF00E5FF),
+                                            fontSize = 12.sp
+                                        )
+                                        val crashLog = lastCrashReport
+                                        if (crashLog.isNullOrBlank()) {
+                                            Text(
+                                                text = "No uncaught crashes recorded on this device.",
+                                                color = Color(0xFF8E9EB8),
+                                                fontSize = 12.sp
+                                            )
+                                        } else {
+                                            Text(
+                                                text = crashLog.take(700),
+                                                color = Color(0xFFFFB4AB),
+                                                fontSize = 11.sp,
+                                                lineHeight = 15.sp
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        clipboardManager.setText(AnnotatedString(crashLog))
+                                                        copiedCrashReport = true
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text(
+                                                        text = if (copiedCrashReport) "Copied" else "Copy Log",
+                                                        color = Color.White,
+                                                        fontSize = 12.sp
+                                                    )
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        CrashDiagnostics.clearLastCrashReport(context)
+                                                        lastCrashReport = null
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text("Clear", color = Color(0xFFFF8A80), fontSize = 12.sp)
+                                                }
                                             }
                                         }
                                     }

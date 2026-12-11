@@ -10,6 +10,7 @@ import com.example.data.model.MemoryCandidate
 import com.example.data.model.PendingAttachment
 import com.example.data.model.UserMemory
 import com.example.data.model.UserProfile
+import com.example.firebase.FirebaseSafeInit
 import com.example.studio.BackendMediaConfig
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -352,7 +353,7 @@ class MiraAiService(
             if (appCheckRejected && providerId != "cloud_backend_router") {
                 continue
             }
-            if (providerId == "cloud_backend_router" && appCheckRejected && Firebase.auth.currentUser == null) {
+            if (providerId == "cloud_backend_router" && appCheckRejected && FirebaseSafeInit.safeAuth()?.currentUser == null) {
                 continue
             }
             val hasNextProvider = idx < attemptOrder.lastIndex
@@ -595,7 +596,7 @@ class MiraAiService(
     ): AiTurnResult {
         val cfg = backendConfig ?: throw IllegalStateException("Cloud backend is not configured.")
         val authHeaders = cfg.fetchAuthHeaders().toMutableMap()
-        if (skipInvalidAppCheckHeader && Firebase.auth.currentUser != null && authHeaders.containsKey("Authorization")) {
+        if (skipInvalidAppCheckHeader && FirebaseSafeInit.safeAuth()?.currentUser != null && authHeaders.containsKey("Authorization")) {
             authHeaders.remove("X-Firebase-AppCheck")
         }
         if (authHeaders.isEmpty()) {

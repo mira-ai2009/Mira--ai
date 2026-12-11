@@ -5,9 +5,12 @@ import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 
 private const val TAG = "AppCheckInit"
 
@@ -23,6 +26,80 @@ data class AppCheckDiagnosticStatus(
     val modeLabel: String = "Initializing...",
     val detailMessage: String = ""
 )
+
+object FirebaseSafeInit {
+    private val initLock = Any()
+
+    @Volatile
+    var initializationError: String? = null
+        private set
+
+    fun ensureInitialized(context: Context): Boolean {
+        val appContext = context.applicationContext ?: context
+        synchronized(initLock) {
+            return try {
+                if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+                    initializationError = null
+                    true
+                } else {
+                    val initialized = FirebaseApp.initializeApp(appContext)
+                        ?: FirebaseOptions.fromResource(appContext)?.let { options ->
+                            FirebaseApp.initializeApp(appContext, options)
+                        }
+                    if (initialized != null || FirebaseApp.getApps(appContext).isNotEmpty()) {
+                        initializationError = null
+                        true
+                    } else {
+                        initializationError = "FirebaseApp.initializeApp returned null (missing FirebaseOptions)."
+                        Log.e(TAG, initializationError!!)
+                        false
+                    }
+                }
+            } catch (t: Throwable) {
+                initializationError = t.localizedMessage ?: t::class.java.simpleName
+                Log.e(TAG, "Firebase initialization failed safely", t)
+                false
+            }
+        }
+    }
+
+    fun isDefaultAppInitialized(): Boolean {
+        return runCatching {
+            FirebaseApp.getInstance()
+            true
+        }.getOrDefault(false)
+    }
+
+    fun safeAuth(context: Context? = null): FirebaseAuth? {
+        if (context != null && !ensureInitialized(context)) return null
+        if (!isDefaultAppInitialized()) return null
+        return runCatching { FirebaseAuth.getInstance() }
+            .onFailure { Log.e(TAG, "FirebaseAuth.getInstance failed safely", it) }
+            .getOrNull()
+    }
+
+    fun safeFirestore(context: Context, dbId: String): FirebaseFirestore? {
+        if (!ensureInitialized(context)) return null
+        val cleanDbId = dbId.trim()
+        if (cleanDbId.isNotEmpty()) {
+            val named = runCatching { FirebaseFirestore.getInstance(cleanDbId) }
+                .onFailure { Log.w(TAG, "Named Firestore '$cleanDbId' unavailable; trying default DB", it) }
+                .getOrNull()
+            if (named != null) return named
+        }
+        return runCatching { FirebaseFirestore.getInstance() }
+            .onFailure { Log.e(TAG, "Default FirebaseFirestore.getInstance failed safely", it) }
+            .getOrNull()
+    }
+
+    fun safeAppCheck(context: Context? = null): FirebaseAppCheck? {
+        if (context != null && !ensureInitialized(context)) return null
+        if (!isDefaultAppInitialized()) return null
+        return runCatching { FirebaseAppCheck.getInstance() }
+            .onFailure { Log.w(TAG, "FirebaseAppCheck.getInstance failed safely", it) }
+            .getOrNull()
+    }
+}
 
 object AppCheckDiagnostics {
     @Volatile
@@ -40,12 +117,11 @@ object AppCheckDiagnostics {
      */
     fun readLocalDebugSecret(context: Context): String? {
         if (!BuildConfig.DEBUG) return null
+        val appContext = context.applicationContext ?: context
+        if (!FirebaseSafeInit.ensureInitialized(appContext)) return null
         return runCatching {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context)
-            }
             val persistenceKey = FirebaseApp.getInstance().persistenceKey
-            val prefs = context.getSharedPreferences(
+            val prefs = appContext.getSharedPreferences(
                 "$DEBUG_STORE_PREFIX$persistenceKey",
                 Context.MODE_PRIVATE
             )
@@ -54,105 +130,133 @@ object AppCheckDiagnostics {
     }
 }
 
-fun configureAppCheck(context: Context, intent: Intent?) {
-    try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
-        }
+private val appCheckLock = Any()
 
-        if (BuildConfig.DEBUG) {
-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
-            val hasIntentToken = !debugToken.isNullOrEmpty()
-            if (hasIntentToken) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
-                val prefs = context.getSharedPreferences(
-                    "$DEBUG_STORE_PREFIX$persistenceKey",
-                    Context.MODE_PRIVATE
+@Volatile
+private var appCheckProviderConfigured = false
+
+@Volatile
+private var appliedIntentToken: String? = null
+
+fun configureAppCheck(context: Context, intent: Intent?) {
+    val appContext = context.applicationContext ?: context
+    synchronized(appCheckLock) {
+        try {
+            if (!FirebaseSafeInit.ensureInitialized(appContext)) {
+                AppCheckDiagnostics.update(
+                    AppCheckDiagnosticStatus(
+                        isDebugBuild = BuildConfig.DEBUG,
+                        providerInstalled = false,
+                        modeLabel = "Firebase Initialization Unavailable",
+                        detailMessage = FirebaseSafeInit.initializationError
+                            ?: "Default FirebaseApp failed to initialize. Offline tools and Guest Mode remain usable."
+                    )
                 )
-                // Synchronous commit() is required before DebugAppCheckProviderFactory initializes.
-                prefs.edit()
-                    .putString(DEBUG_SECRET_KEY, debugToken)
-                    .commit()
-                Log.d(TAG, "App Check debug secret configured successfully.")
-            } else {
-                Log.w(TAG, "No debug token found in Intent extra.")
+                return
             }
 
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            Log.d(TAG, "DebugAppCheckProviderFactory installed.")
-            AppCheckDiagnostics.update(
-                AppCheckDiagnosticStatus(
-                    isDebugBuild = true,
-                    intentTokenSupplied = hasIntentToken,
-                    providerInstalled = true,
-                    modeLabel = if (hasIntentToken) {
-                        "Debug App Check (AI Studio Verified)"
-                    } else {
-                        "Debug App Check (Sideloaded APK)"
-                    },
-                    detailMessage = if (hasIntentToken) {
-                        "Launch intent provided a verified App Check debug token."
-                    } else {
-                        "Standalone debug APK launched without an injected debug token. Copy the device debug token below and register it in Firebase Console -> App Check -> Manage debug tokens, or sign in with Google for verified Cloud Backend failover."
-                    }
-                )
-            )
-        } else {
-            val resId = context.resources.getIdentifier(
-                RECAPTCHA_SITE_KEY_RES,
-                "string",
-                context.packageName
-            )
-            if (resId != 0) {
-                val siteKey = context.getString(resId)
-                if (siteKey.isNotBlank()) {
+            if (BuildConfig.DEBUG) {
+                val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.takeIf { it.isNotBlank() }
+                val newTokenArrived = debugToken != null && debugToken != appliedIntentToken
+                if (newTokenArrived && debugToken != null) {
+                    val persistenceKey = FirebaseApp.getInstance().persistenceKey
+                    val prefs = appContext.getSharedPreferences(
+                        "$DEBUG_STORE_PREFIX$persistenceKey",
+                        Context.MODE_PRIVATE
+                    )
+                    // Synchronous commit() is required before DebugAppCheckProviderFactory initializes.
+                    prefs.edit()
+                        .putString(DEBUG_SECRET_KEY, debugToken)
+                        .commit()
+                    appliedIntentToken = debugToken
+                    Log.d(TAG, "App Check debug secret configured successfully.")
+                } else if (!appCheckProviderConfigured) {
+                    Log.w(TAG, "No debug token found in Intent extra.")
+                }
+
+                if (!appCheckProviderConfigured || newTokenArrived) {
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                        DebugAppCheckProviderFactory.getInstance()
                     )
-                    Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-                    AppCheckDiagnostics.update(
-                        AppCheckDiagnosticStatus(
-                            isDebugBuild = false,
-                            intentTokenSupplied = false,
-                            providerInstalled = true,
-                            modeLabel = "Release App Check (reCAPTCHA)",
-                            detailMessage = "reCAPTCHA App Check provider is active for release builds."
+                    appCheckProviderConfigured = true
+                    Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+                }
+
+                val hasIntentToken = appliedIntentToken != null
+                AppCheckDiagnostics.update(
+                    AppCheckDiagnosticStatus(
+                        isDebugBuild = true,
+                        intentTokenSupplied = hasIntentToken,
+                        providerInstalled = true,
+                        modeLabel = if (hasIntentToken) {
+                            "Debug App Check (AI Studio Verified)"
+                        } else {
+                            "Debug App Check (Sideloaded APK)"
+                        },
+                        detailMessage = if (hasIntentToken) {
+                            "Launch intent provided a verified App Check debug token."
+                        } else {
+                            "Standalone debug APK launched without an injected debug token. Copy the device debug token below and register it in Firebase Console -> App Check -> Manage debug tokens, or sign in with Google for verified Cloud Backend failover."
+                        }
+                    )
+                )
+            } else {
+                if (appCheckProviderConfigured) return
+                val resId = appContext.resources.getIdentifier(
+                    RECAPTCHA_SITE_KEY_RES,
+                    "string",
+                    appContext.packageName
+                )
+                if (resId != 0) {
+                    val siteKey = appContext.getString(resId)
+                    if (siteKey.isNotBlank()) {
+                        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                            RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                         )
-                    )
+                        appCheckProviderConfigured = true
+                        Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+                        AppCheckDiagnostics.update(
+                            AppCheckDiagnosticStatus(
+                                isDebugBuild = false,
+                                intentTokenSupplied = false,
+                                providerInstalled = true,
+                                modeLabel = "Release App Check (reCAPTCHA)",
+                                detailMessage = "reCAPTCHA App Check provider is active for release builds."
+                            )
+                        )
+                    } else {
+                        Log.e(TAG, "recaptcha_site_key resource string is blank.")
+                        AppCheckDiagnostics.update(
+                            AppCheckDiagnosticStatus(
+                                isDebugBuild = false,
+                                providerInstalled = false,
+                                modeLabel = "Release App Check Missing Site Key",
+                                detailMessage = "recaptcha_site_key resource string is blank."
+                            )
+                        )
+                    }
                 } else {
-                    Log.e(TAG, "recaptcha_site_key resource string is blank.")
+                    Log.e(TAG, "recaptcha_site_key string resource not found in package.")
                     AppCheckDiagnostics.update(
                         AppCheckDiagnosticStatus(
                             isDebugBuild = false,
                             providerInstalled = false,
-                            modeLabel = "Release App Check Missing Site Key",
-                            detailMessage = "recaptcha_site_key resource string is blank."
+                            modeLabel = "Release App Check Missing Resource",
+                            detailMessage = "recaptcha_site_key string resource not found in package."
                         )
                     )
                 }
-            } else {
-                Log.e(TAG, "recaptcha_site_key string resource not found in package.")
-                AppCheckDiagnostics.update(
-                    AppCheckDiagnosticStatus(
-                        isDebugBuild = false,
-                        providerInstalled = false,
-                        modeLabel = "Release App Check Missing Resource",
-                        detailMessage = "recaptcha_site_key string resource not found in package."
-                    )
-                )
             }
-        }
-    } catch (e: Exception) {
-        Log.e(TAG, "Failed to initialize Firebase App Check", e)
-        AppCheckDiagnostics.update(
-            AppCheckDiagnosticStatus(
-                isDebugBuild = BuildConfig.DEBUG,
-                providerInstalled = false,
-                modeLabel = "App Check Initialization Error",
-                detailMessage = e.localizedMessage ?: "Unknown App Check error."
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to initialize Firebase App Check", t)
+            AppCheckDiagnostics.update(
+                AppCheckDiagnosticStatus(
+                    isDebugBuild = BuildConfig.DEBUG,
+                    providerInstalled = false,
+                    modeLabel = "App Check Initialization Error",
+                    detailMessage = t.localizedMessage ?: "Unknown App Check error."
+                )
             )
-        )
+        }
     }
 }

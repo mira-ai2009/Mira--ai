@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/mira_launcher_icon_1796738782256"
+        android:drawable="@drawable/mira_launcher_foreground_asset"
         android:gravity="center" />
 </layer-list>

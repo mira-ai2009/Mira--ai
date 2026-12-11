@@ -103,6 +103,7 @@ import com.example.data.preferences.SparkQuotaTracker
 import com.example.data.repository.MiraFirestoreRepository
 import com.example.data.storage.OptionalStorageSync
 import com.example.export.ConversationExporter
+import com.example.firebase.FirebaseSafeInit
 import com.example.studio.BackendMediaConfig
 import com.example.ui.MiraViewModel
 import com.example.ui.browser.MiraBrowserScreen
@@ -111,7 +112,6 @@ import com.example.ui.components.MiraOrbState
 import com.example.ui.studio.MediaStudioScreen
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.voice.VoiceAssistantManager
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.PersistentCacheSettings
 import com.google.firebase.firestore.firestoreSettings
 import kotlinx.coroutines.Dispatchers
@@ -134,15 +134,17 @@ fun MiraMainScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     val viewModel: MiraViewModel = viewModel(
         key = currentUserId ?: "guest",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val dbId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId).apply {
+                val dbId = runCatching { app.getString(R.string.firestore_database_id) }.getOrDefault("")
+                val db = FirebaseSafeInit.safeFirestore(app, dbId)?.apply {
                     runCatching {
                         firestoreSettings = firestoreSettings {
                             setLocalCacheSettings(
@@ -662,10 +664,14 @@ fun MiraMainScreen(
                 val listState = rememberLazyListState()
                 val loadedMessages = (messagesState as? UiState.Success)?.data.orEmpty()
 
-                LaunchedEffect(loadedMessages.size, streamingText?.length) {
-                    val total = loadedMessages.size + (if (isGenerating) 1 else 0) + memorySuggestions.size
-                    if (total > 0) {
-                        listState.animateScrollToItem((total - 1).coerceAtLeast(0))
+                LaunchedEffect(loadedMessages.size, streamingText?.length, isGenerating) {
+                    if (loadedMessages.isNotEmpty() || isGenerating) {
+                        val total = loadedMessages.size + (if (isGenerating) 1 else 0) + memorySuggestions.size
+                        if (total > 0) {
+                            runCatching {
+                                listState.animateScrollToItem((total - 1).coerceAtLeast(0))
+                            }
+                        }
                     }
                 }
 
@@ -843,7 +849,8 @@ fun MiraMainScreen(
                             }
                         }
 
-                        if (!storageStatusNote.isNullOrBlank()) {
+                        val storageNote = storageStatusNote
+                        if (!storageNote.isNullOrBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
@@ -863,7 +870,7 @@ fun MiraMainScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = storageStatusNote!!,
+                                        text = storageNote,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.weight(1f)
@@ -883,7 +890,8 @@ fun MiraMainScreen(
                             }
                         }
 
-                        if (!chatError.isNullOrBlank()) {
+                        val activeChatError = chatError
+                        if (!activeChatError.isNullOrBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.errorContainer,
@@ -903,12 +911,12 @@ fun MiraMainScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = chatError!!,
+                                        text = activeChatError,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    if (chatError!!.contains("App Check", ignoreCase = true)) {
+                                    if (activeChatError.contains("App Check", ignoreCase = true)) {
                                         TextButton(
                                             onClick = { selectedTopMenuItem = TopMenuItem.PRIVACY_SECURITY },
                                             modifier = Modifier.testTag("error_security_button")
@@ -1087,9 +1095,9 @@ fun MiraMainScreen(
         )
     }
 
-    if (selectedTopMenuItem != null) {
+    selectedTopMenuItem?.let { activeMenuItem ->
         SubFeatureDetailDialog(
-            item = selectedTopMenuItem!!,
+            item = activeMenuItem,
             isAuthenticated = viewModel.isAuthenticated,
             userName = displayName,
             userEmail = userEmail,
@@ -1166,9 +1174,10 @@ fun MiraMainScreen(
         )
     }
 
-    if (!signInPromptReason.isNullOrBlank()) {
+    val promptReason = signInPromptReason
+    if (!promptReason.isNullOrBlank()) {
         GoogleSignInPromptDialog(
-            reason = signInPromptReason!!,
+            reason = promptReason,
             onAuthSuccess = { viewModel.dismissSignInPrompt() },
             onDismiss = { viewModel.dismissSignInPrompt() }
         )

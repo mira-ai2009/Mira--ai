@@ -106,6 +106,7 @@ import com.example.data.network.NetworkConnectivityMonitor
 import com.example.data.preferences.SparkQuotaTracker
 import com.example.data.repository.MiraFirestoreRepository
 import com.example.data.storage.OptionalStorageSync
+import com.example.firebase.FirebaseSafeInit
 import com.example.studio.BackendHealthResult
 import com.example.studio.BackendImageProvider
 import com.example.studio.BackendMediaConfig
@@ -143,7 +144,8 @@ fun MediaStudioScreen(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val dbId = runCatching { app.getString(R.string.firestore_database_id) }.getOrDefault("")
+                val db = FirebaseSafeInit.safeFirestore(app, dbId)
                 val repo = MiraFirestoreRepository(db)
                 val quotaTracker = SparkQuotaTracker(app)
                 val storageSync = OptionalStorageSync(quotaTracker)

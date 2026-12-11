@@ -983,7 +983,9 @@ fun GoogleSignInPromptDialog(
 ) {
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -1020,9 +1022,10 @@ fun GoogleSignInPromptDialog(
                     textAlign = TextAlign.Center
                 )
 
-                if (!errorMessage.isNullOrBlank()) {
+                val err = errorMessage
+                if (!err.isNullOrBlank()) {
                     Text(
-                        text = errorMessage!!,
+                        text = err,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center
