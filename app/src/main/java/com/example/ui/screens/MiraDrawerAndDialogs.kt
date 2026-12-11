@@ -86,6 +86,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
+import com.example.auth.GoogleSignInDiagnostics
 import com.example.auth.onGoogleSignInClicked
 import com.example.data.model.AssistantLanguage
 import com.example.data.model.AssistantTone
@@ -986,8 +987,19 @@ fun GoogleSignInPromptDialog(
     val credentialManager = remember(context) {
         runCatching { CredentialManager.create(context) }.getOrNull()
     }
+    val signInConfig = remember(context) {
+        GoogleSignInDiagnostics.inspect(context)
+    }
     var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember {
+        mutableStateOf<String?>(
+            when {
+                !signInConfig.firebaseReady -> "Firebase is not ready on this device. Restart the app and verify google-services.json."
+                !signInConfig.webClientIdConfigured -> "Google Web Client ID (default_web_client_id) is missing or invalid."
+                else -> null
+            }
+        )
+    }
 
     Dialog(
         onDismissRequest = { if (!isLoading) onDismiss() },
@@ -1024,12 +1036,21 @@ fun GoogleSignInPromptDialog(
 
                 val err = errorMessage
                 if (!err.isNullOrBlank()) {
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("google_sign_in_error_box")
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
                 }
 
                 Button(
@@ -1048,8 +1069,9 @@ fun GoogleSignInPromptDialog(
                                 errorMessage = msg
                             },
                             scope = scope,
-                            onAuthCancelled = {
+                            onAuthCancelled = { cancelMsg ->
                                 isLoading = false
+                                errorMessage = cancelMsg
                             }
                         )
                     },

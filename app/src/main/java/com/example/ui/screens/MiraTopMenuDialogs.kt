@@ -85,6 +85,7 @@ import com.example.ai.AiFailoverSettings
 import com.example.ai.AiProviderHealthState
 import com.example.ai.AiProviderStatus
 import com.example.ai.VoiceSettingsPrefs
+import com.example.auth.GoogleSignInDiagnostics
 import com.example.data.model.ThemeMode
 import com.example.diagnostics.CrashDiagnostics
 import com.example.firebase.AppCheckDiagnostics
@@ -369,6 +370,8 @@ fun SubFeatureDetailDialog(
     val appCheckDiag = remember { AppCheckDiagnostics.status }
     val localDebugSecret = remember { AppCheckDiagnostics.readLocalDebugSecret(context) }
     var copiedDebugSecret by remember { mutableStateOf(false) }
+    val googleSignInDiag = remember { GoogleSignInDiagnostics.inspect(context) }
+    var copiedSha by remember { mutableStateOf(false) }
     var lastCrashReport by remember { mutableStateOf(CrashDiagnostics.readLastCrashReport(context)) }
     var copiedCrashReport by remember { mutableStateOf(false) }
 
@@ -719,6 +722,73 @@ fun SubFeatureDetailDialog(
                                                 ) {
                                                     Text("Clear", color = Color(0xFFFF8A80), fontSize = 12.sp)
                                                 }
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color(0xFF0C1635),
+                                    border = BorderStroke(1.dp, Color(0xFF1F3266)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(
+                                            text = "Google Sign-In & OAuth Diagnostics",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Package: ${googleSignInDiag.packageName}",
+                                            color = Color(0xFF8E9EB8),
+                                            fontSize = 11.sp
+                                        )
+                                        Text(
+                                            text = "Web Client ID: ${googleSignInDiag.webClientIdPreview}",
+                                            color = if (googleSignInDiag.webClientIdConfigured) Color(0xFF00E5FF) else Color(0xFFFF8A80),
+                                            fontSize = 11.sp
+                                        )
+                                        Text(
+                                            text = "Credential Manager: ${if (googleSignInDiag.credentialManagerAvailable) "Available" else "Unavailable"}",
+                                            color = if (googleSignInDiag.credentialManagerAvailable) Color(0xFF00E676) else Color(0xFFFF8A80),
+                                            fontSize = 11.sp
+                                        )
+                                        googleSignInDiag.apkSha1?.let { sha1 ->
+                                            Text(
+                                                text = "Active APK SHA-1:\n$sha1",
+                                                color = Color(0xFF00E5FF),
+                                                fontSize = 11.sp,
+                                                lineHeight = 14.sp
+                                            )
+                                        }
+                                        googleSignInDiag.apkSha256?.let { sha256 ->
+                                            Text(
+                                                text = "Active APK SHA-256:\n$sha256",
+                                                color = Color(0xFF8E9EB8),
+                                                fontSize = 10.sp,
+                                                lineHeight = 13.sp
+                                            )
+                                        }
+                                        if (!googleSignInDiag.apkSha1.isNullOrBlank()) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val bundle = buildString {
+                                                        appendLine("Package: ${googleSignInDiag.packageName}")
+                                                        appendLine("SHA-1: ${googleSignInDiag.apkSha1}")
+                                                        googleSignInDiag.apkSha256?.let { appendLine("SHA-256: $it") }
+                                                    }.trim()
+                                                    clipboardManager.setText(AnnotatedString(bundle))
+                                                    copiedSha = true
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = if (copiedSha) "SHA Fingerprints Copied" else "Copy APK SHA-1 / SHA-256",
+                                                    color = Color.White,
+                                                    fontSize = 12.sp
+                                                )
                                             }
                                         }
                                     }

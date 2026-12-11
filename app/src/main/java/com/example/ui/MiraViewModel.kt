@@ -283,7 +283,13 @@ class MiraViewModel(
     init {
         if (currentUserId != null) {
             viewModelScope.launch {
-                repository.ensureUserProfile(currentUserId, initialDisplayName)
+                val profileResult = repository.ensureUserProfile(currentUserId, initialDisplayName)
+                if (profileResult.isFailure) {
+                    val errMsg = profileResult.exceptionOrNull()?.localizedMessage
+                        ?: "Could not sync user profile to Firestore."
+                    Log.e(TAG, "ensureUserProfile failed for uid=$currentUserId: $errMsg", profileResult.exceptionOrNull())
+                    _statusToast.value = "Signed in, but profile sync failed: $errMsg"
+                }
                 val guestChat = GuestSessionBuffer.consumeChat()
                 if (guestChat != null) {
                     val (guestTitle, guestMsgs) = guestChat
@@ -321,7 +327,12 @@ class MiraViewModel(
                         )
                         _activeConversationId.value = convId
                         _statusToast.value = "Chat history saved to your Google account"
+                    } else {
+                        Log.w(TAG, "Guest chat migration failed", created.exceptionOrNull())
                     }
+                } else if (profileResult.isSuccess) {
+                    val safeName = initialDisplayName.takeIf { it.isNotBlank() } ?: "Google account"
+                    _statusToast.value = "Signed in as $safeName"
                 }
                 val pendingMem = GuestSessionBuffer.consumePendingMemory()
                 if (pendingMem != null) {
@@ -426,6 +437,18 @@ class MiraViewModel(
     }
 
     fun sendMessage(overrideText: String? = null, fromVoice: Boolean = false) {
+        sendMessageInternal(
+            overrideText = overrideText,
+            fromVoice = fromVoice,
+            reuseTrailingUserMessage = false
+        )
+    }
+
+    private fun sendMessageInternal(
+        overrideText: String? = null,
+        fromVoice: Boolean = false,
+        reuseTrailingUserMessage: Boolean = false
+    ) {
         if (_isGenerating.value || activeGenerationJob?.isActive == true) return
         val rawPrompt = (overrideText ?: _composerText.value).trim()
         val attachment = _pendingAttachment.value
@@ -436,7 +459,11 @@ class MiraViewModel(
         }
         lastAttemptedPrompt = promptToSend
 
-        val historySnapshot = (messages.value as? UiState.Success)?.data.orEmpty()
+        val rawHistorySnapshot = (messages.value as? UiState.Success)?.data.orEmpty()
+        val lastTrailingUserMatch = reuseTrailingUserMessage &&
+            attachment == null &&
+            rawHistorySnapshot.lastOrNull()?.let { it.role == "user" && it.content == promptToSend } == true
+        val historySnapshot = if (lastTrailingUserMatch) rawHistorySnapshot.dropLast(1) else rawHistorySnapshot
         val profileSnapshot = userProfile.value
         val memorySnapshot = (memories.value as? UiState.Success)?.data.orEmpty()
         val failoverSnapshot = aiFailoverSettings.value
@@ -504,33 +531,37 @@ class MiraViewModel(
                         _activeConversationId.value = convId
                     }
 
-                    val saveUserMsg = repository.addMessage(
-                        userId = currentUserId,
-                        conversationId = convId,
-                        role = "user",
-                        content = promptToSend,
-                        attachmentType = attType,
-                        attachmentName = attachment?.displayName
-                    )
-                    if (saveUserMsg.isFailure) {
-                        _chatError.value = saveUserMsg.exceptionOrNull()?.localizedMessage
-                            ?: "Failed to save message."
-                        return@launch
+                    if (!lastTrailingUserMatch) {
+                        val saveUserMsg = repository.addMessage(
+                            userId = currentUserId,
+                            conversationId = convId,
+                            role = "user",
+                            content = promptToSend,
+                            attachmentType = attType,
+                            attachmentName = attachment?.displayName
+                        )
+                        if (saveUserMsg.isFailure) {
+                            _chatError.value = saveUserMsg.exceptionOrNull()?.localizedMessage
+                                ?: "Failed to save message."
+                            return@launch
+                        }
                     }
                 } else {
-                    val userMsg = ChatMessage(
-                        id = UUID.randomUUID().toString(),
-                        role = "user",
-                        content = promptToSend,
-                        attachmentType = attType,
-                        attachmentName = attachment?.displayName
-                    )
-                    val updated = _guestMessages.value + userMsg
-                    _guestMessages.value = updated
-                    GuestSessionBuffer.saveChat(
-                        deriveConversationTitle(updated.firstOrNull()?.content ?: promptToSend, attachment?.displayName),
-                        updated
-                    )
+                    if (!lastTrailingUserMatch) {
+                        val userMsg = ChatMessage(
+                            id = UUID.randomUUID().toString(),
+                            role = "user",
+                            content = promptToSend,
+                            attachmentType = attType,
+                            attachmentName = attachment?.displayName
+                        )
+                        val updated = _guestMessages.value + userMsg
+                        _guestMessages.value = updated
+                        GuestSessionBuffer.saveChat(
+                            deriveConversationTitle(updated.firstOrNull()?.content ?: promptToSend, attachment?.displayName),
+                            updated
+                        )
+                    }
                 }
 
                 if (offlineToolReply != null) {
@@ -827,7 +858,11 @@ class MiraViewModel(
     fun retryLastFailedPrompt() {
         val retryText = lastAttemptedPrompt ?: return
         _chatError.value = null
-        sendMessage(overrideText = retryText)
+        sendMessageInternal(
+            overrideText = retryText,
+            fromVoice = false,
+            reuseTrailingUserMessage = true
+        )
     }
 
     fun setVoiceModeOpen(open: Boolean) {
